@@ -1,4 +1,5 @@
 import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom';
+import { SpeedInsights } from '@vercel/speed-insights/react';
 import { ToastProvider } from './components/Toast.tsx';
 import { ThemeProvider } from './context/ThemeContext.tsx';
 import { DashboardPage } from './pages/DashboardPage.tsx';
@@ -21,6 +22,7 @@ export default function App() {
             <Route path="/settings" element={<SettingsPage />} />
             <Route path="*" element={<Navigate to="/" replace />} />
           </Routes>
+          <SpeedInsights />
         </BrowserRouter>
       </ToastProvider>
     </ThemeProvider>
