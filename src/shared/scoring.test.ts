@@ -1,11 +1,13 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  buildDeterministicBrief,
   calculateLeadScore,
   classifyTemperature,
   computeSlaStatus,
   extractLeadSlotsDeterministic,
   generateDocChecklist,
+  getRecommendedUniversityDetails,
 } from './scoring.ts';
 
 test('calculateLeadScore respects 35/30/20/15 weights and classifies Hot leads', () => {
@@ -117,4 +119,18 @@ test('computeSlaStatus identifies breached vs active countdown vs resolved leads
   );
   assert.equal(contacted.isBreached, false);
   assert.equal(contacted.isResolved, true);
+});
+
+test('buildDeterministicBrief includes top 3 structured partner universities', () => {
+  const brief = buildDeterministicBrief({
+    fullName: 'Abrar Faiyaz Chowdhury',
+    targetCountry: 'UK',
+    degreeLevel: 'Masters',
+    lastGpa: 'CGPA 3.61/4.0',
+    englishTestStatus: 'IELTS 6.5',
+    annualBudgetUsd: 17000,
+    targetIntake: 'May 2027',
+  });
+  assert.equal(brief.recommendedUniversityDetails?.length, 3);
+  assert.equal(getRecommendedUniversityDetails('Malaysia', 'Bachelors')[0].name, 'Asia Pacific University (APU)');
 });

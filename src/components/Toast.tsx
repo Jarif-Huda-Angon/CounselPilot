@@ -1,11 +1,13 @@
 import React, { createContext, useCallback, useContext, useState } from 'react';
-import { CheckCircle2, AlertCircle, X } from 'lucide-react';
+import { AlertTriangle, ArrowRight, CheckCircle2, Sparkles, X } from 'lucide-react';
 
-interface ToastItem {
+export interface ToastItem {
   id: string;
   title: string;
   description?: string;
-  variant?: 'success' | 'error';
+  variant?: 'success' | 'error' | 'info' | 'warning';
+  actionLabel?: string;
+  onAction?: () => void;
 }
 
 interface ToastContextValue {
@@ -22,11 +24,11 @@ export function ToastProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   const pushToast = useCallback((toast: Omit<ToastItem, 'id'>) => {
-    const id = `${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
-    setToasts((prev) => [...prev, { ...toast, id }]);
+    const id = `toast_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+    setToasts((prev) => [...prev.slice(-3), { ...toast, id }]);
     setTimeout(() => {
       setToasts((prev) => prev.filter((t) => t.id !== id));
-    }, 5000);
+    }, 5500);
   }, []);
 
   return (
@@ -35,36 +37,47 @@ export function ToastProvider({ children }: { children: React.ReactNode }) {
       <div
         aria-live="polite"
         aria-label="Notifications"
-        className="fixed top-4 right-4 z-50 flex flex-col gap-2 max-w-sm w-full pointer-events-none px-4 sm:px-0"
+        className="fixed bottom-4 left-4 z-50 flex flex-col gap-2 max-w-md w-[calc(100vw-2rem)] sm:w-auto pointer-events-none"
       >
         {toasts.map((t) => (
           <div
             key={t.id}
             role="status"
-            className={`pointer-events-auto flex items-start gap-3 rounded-lg border px-4 py-3 shadow-lg transition-all ${
-              t.variant === 'error'
-                ? 'bg-white dark:bg-slate-900 border-red-200 dark:border-red-900 text-slate-900 dark:text-slate-100'
-                : 'bg-white dark:bg-slate-900 border-emerald-200 dark:border-emerald-800 text-slate-900 dark:text-slate-100'
-            }`}
+            className="pointer-events-auto flex items-start gap-3 p-3.5 rounded-xl bg-slate-900 dark:bg-slate-800 text-white shadow-xl border border-slate-700/80 transition-all"
           >
-            {t.variant === 'error' ? (
-              <AlertCircle className="w-5 h-5 text-red-600 dark:text-red-400 shrink-0 mt-0.5" />
-            ) : (
-              <CheckCircle2 className="w-5 h-5 text-emerald-600 dark:text-emerald-400 shrink-0 mt-0.5" />
-            )}
+            <div className="mt-0.5 shrink-0">
+              {t.variant === 'error' || t.variant === 'warning' ? (
+                <AlertTriangle className="w-5 h-5 text-amber-400" />
+              ) : t.variant === 'info' ? (
+                <Sparkles className="w-5 h-5 text-indigo-400" />
+              ) : (
+                <CheckCircle2 className="w-5 h-5 text-emerald-400" />
+              )}
+            </div>
             <div className="flex-1 min-w-0">
-              <p className="text-sm font-semibold leading-snug">{t.title}</p>
+              <p className="text-xs sm:text-sm font-semibold leading-snug">{t.title}</p>
               {t.description && (
-                <p className="text-xs text-slate-600 dark:text-slate-400 mt-0.5 leading-relaxed">
-                  {t.description}
-                </p>
+                <p className="text-xs text-slate-300 mt-0.5 leading-relaxed">{t.description}</p>
+              )}
+              {t.actionLabel && t.onAction && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    t.onAction?.();
+                    dismiss(t.id);
+                  }}
+                  className="mt-2 inline-flex items-center gap-1 text-xs font-semibold text-emerald-400 hover:text-emerald-300"
+                >
+                  <span>{t.actionLabel}</span>
+                  <ArrowRight className="w-3.5 h-3.5" />
+                </button>
               )}
             </div>
             <button
               type="button"
               aria-label="Dismiss notification"
               onClick={() => dismiss(t.id)}
-              className="text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 p-1 rounded"
+              className="text-slate-400 hover:text-white p-0.5 rounded"
             >
               <X className="w-4 h-4" />
             </button>

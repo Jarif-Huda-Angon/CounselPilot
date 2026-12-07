@@ -1,26 +1,30 @@
-import React, { useEffect, useState } from 'react';
-import { Link } from 'react-router-dom';
+import { useCallback, useEffect, useState } from 'react';
+import { useNavigate } from 'react-router-dom';
 import {
-  X,
-  RefreshCw,
-  Copy,
-  Check,
-  ExternalLink,
-  Send,
-  UserCheck,
-  Bot,
-  FileCheck2,
   AlertTriangle,
-  Clock,
+  Bot,
+  Check,
+  CheckCircle2,
+  Copy,
+  DollarSign,
+  ExternalLink,
+  FileCheck,
+  GraduationCap,
+  MessageSquare,
+  Phone,
+  RefreshCw,
+  Sparkles,
+  X,
 } from 'lucide-react';
 import {
   fetchLeadDetail,
   postLeadMessage,
   regenerateLeadBrief,
   updateLead,
+  verifyLeadDocument,
   type LeadDetailResponse,
 } from '../lib/api.ts';
-import { computeSlaStatus } from '../shared/scoring.ts';
+import { getRecommendedUniversityDetails } from '../shared/scoring.ts';
 import {
   LEAD_STAGES,
   type DegreeLevel,
@@ -31,284 +35,276 @@ import {
 } from '../shared/types.ts';
 import { useToast } from './Toast.tsx';
 
+const COUNTRY_FLAGS: Record<TargetCountry, string> = {
+  UK: '🇬🇧',
+  Malaysia: '🇲🇾',
+  Australia: '🇦🇺',
+  Canada: '🇨🇦',
+  USA: '🇺🇸',
+};
+
 interface StudentDrawerProps {
   leadId: string;
   counselors: User[];
   onClose: () => void;
-  onLeadUpdated: (updatedLead: Lead) => void;
+  onLeadUpdated: (lead: Lead) => void;
 }
 
-type DrawerTab = 'brief' | 'chat' | 'docs';
-
 export function StudentDrawer({ leadId, counselors, onClose, onLeadUpdated }: StudentDrawerProps) {
+  const navigate = useNavigate();
   const { pushToast } = useToast();
-  const [tab, setTab] = useState<DrawerTab>('brief');
+
   const [detail, setDetail] = useState<LeadDetailResponse | null>(null);
   const [loading, setLoading] = useState(true);
-  const [savingProfile, setSavingProfile] = useState(false);
-  const [regenBrief, setRegenBrief] = useState(false);
-  const [copiedPortal, setCopiedPortal] = useState(false);
+  const [activeTab, setActiveTab] = useState<'brief' | 'chat' | 'docs'>('brief');
 
-  // Editable profile fields
-  const [fullName, setFullName] = useState('');
-  const [whatsappNumber, setWhatsappNumber] = useState('');
+  // Editable Profile State
   const [targetCountry, setTargetCountry] = useState<TargetCountry>('UK');
-  const [degreeLevel, setDegreeLevel] = useState<DegreeLevel>('Masters');
-  const [lastGpa, setLastGpa] = useState('');
-  const [englishTestStatus, setEnglishTestStatus] = useState('');
-  const [annualBudgetUsd, setAnnualBudgetUsd] = useState('0');
-  const [targetIntake, setTargetIntake] = useState('');
-  const [assignedCounselorId, setAssignedCounselorId] = useState('');
-  const [notes, setNotes] = useState('');
+  const [degreeLevel, setDegreeLevel] = useState<DegreeLevel>('Bachelors');
+  const [annualBudgetUsd, setAnnualBudgetUsd] = useState<number>(15000);
+  const [englishTestStatus, setEnglishTestStatus] = useState<string>('');
+  const [targetIntake, setTargetIntake] = useState<string>('May 2027');
+  const [assignedCounselorId, setAssignedCounselorId] = useState<string>('');
+  const [lastGpa, setLastGpa] = useState<string>('');
+  const [notes, setNotes] = useState<string>('');
+  const [regeneratingBrief, setRegeneratingBrief] = useState(false);
 
-  // Chat state
-  const [counselorMsg, setCounselorMsg] = useState('');
-  const [simStudentMsg, setSimStudentMsg] = useState('');
-  const [sendingMsg, setSendingMsg] = useState(false);
+  // Chat Simulator State
+  const [simMessage, setSimMessage] = useState('');
+  const [simLoading, setSimLoading] = useState(false);
 
-  const hydrateFields = (data: LeadDetailResponse) => {
-    setDetail(data);
-    setFullName(data.lead.fullName);
-    setWhatsappNumber(data.lead.whatsappNumber);
-    setTargetCountry(data.lead.targetCountry);
-    setDegreeLevel(data.lead.degreeLevel);
-    setLastGpa(data.lead.lastGpa);
-    setEnglishTestStatus(data.lead.englishTestStatus);
-    setAnnualBudgetUsd(String(data.lead.annualBudgetUsd));
-    setTargetIntake(data.lead.targetIntake);
-    setAssignedCounselorId(data.lead.assignedCounselorId || '');
-    setNotes(data.lead.notes || '');
+  // Docs Copy State
+  const [copiedLink, setCopiedLink] = useState(false);
+  const [verifyingDocId, setVerifyingDocId] = useState<string | null>(null);
+
+  const syncLocalFields = (d: LeadDetailResponse) => {
+    setTargetCountry(d.lead.targetCountry);
+    setDegreeLevel(d.lead.degreeLevel);
+    setAnnualBudgetUsd(d.lead.annualBudgetUsd);
+    setEnglishTestStatus(d.lead.englishTestStatus);
+    setTargetIntake(d.lead.targetIntake);
+    setAssignedCounselorId(d.lead.assignedCounselorId || '');
+    setLastGpa(d.lead.lastGpa);
+    setNotes(d.lead.notes);
   };
 
-  useEffect(() => {
-    let cancelled = false;
+  const loadDetail = useCallback(async () => {
     setLoading(true);
-    fetchLeadDetail(leadId)
-      .then((res) => {
-        if (!cancelled) hydrateFields(res);
-      })
-      .catch((err) => {
-        if (!cancelled) {
-          pushToast({
-            title: 'Could not load student record',
-            description: err instanceof Error ? err.message : 'Unknown error',
-            variant: 'error',
-          });
-        }
-      })
-      .finally(() => {
-        if (!cancelled) setLoading(false);
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [leadId, pushToast]);
-
-  useEffect(() => {
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose();
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [onClose]);
-
-  const handleSaveProfile = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!detail) return;
-    setSavingProfile(true);
     try {
-      const res = await updateLead(detail.lead.id, {
-        fullName,
-        whatsappNumber,
-        targetCountry,
-        degreeLevel,
-        lastGpa,
-        englishTestStatus,
-        annualBudgetUsd: Number(annualBudgetUsd) || 0,
-        targetIntake,
-        assignedCounselorId: assignedCounselorId || null,
-        notes,
-      });
-      hydrateFields(res.detail);
-      onLeadUpdated(res.lead);
-      pushToast({
-        title: 'Student profile updated',
-        description: `Score recalculated (${res.lead.aiScore}/100 · ${res.lead.temperature}) & synced to Google Sheets.`,
-      });
+      const res = await fetchLeadDetail(leadId);
+      setDetail(res);
+      syncLocalFields(res);
     } catch (err) {
       pushToast({
-        title: 'Save failed',
-        description: err instanceof Error ? err.message : 'Unable to save profile',
+        title: 'Unable to open student dossier',
+        description: err instanceof Error ? err.message : 'Lead not found.',
         variant: 'error',
       });
     } finally {
-      setSavingProfile(false);
+      setLoading(false);
     }
-  };
+  }, [leadId, pushToast]);
 
-  const handleStageChange = async (nextStage: LeadStage) => {
+  useEffect(() => {
+    loadDetail();
+  }, [loadDetail]);
+
+  const applyPatch = async (patch: Parameters<typeof updateLead>[1], toastTitle?: string) => {
     if (!detail) return;
     try {
-      const res = await updateLead(detail.lead.id, { stage: nextStage });
-      hydrateFields(res.detail);
+      const res = await updateLead(detail.lead.id, patch);
+      setDetail(res.detail);
+      syncLocalFields(res.detail);
       onLeadUpdated(res.lead);
-      pushToast({ title: `Moved to ${nextStage}` });
+      if (toastTitle) {
+        pushToast({ title: toastTitle, variant: 'success' });
+      }
     } catch (err) {
       pushToast({
-        title: 'Stage update failed',
-        description: err instanceof Error ? err.message : 'Error updating stage',
-        variant: 'error',
-      });
-    }
-  };
-
-  const handleToggleTakeover = async () => {
-    if (!detail) return;
-    const nextVal = !detail.lead.aiTakeover;
-    try {
-      const res = await updateLead(detail.lead.id, { aiTakeover: nextVal });
-      hydrateFields(res.detail);
-      onLeadUpdated(res.lead);
-      pushToast({
-        title: nextVal ? 'Counselor took over from AI' : 'AI Co-Pilot resumed auto-replies',
-      });
-    } catch (err) {
-      pushToast({
-        title: 'Toggle failed',
-        description: err instanceof Error ? err.message : 'Error toggling AI takeover',
+        title: 'Update failed',
+        description: err instanceof Error ? err.message : 'Could not update student profile.',
         variant: 'error',
       });
     }
   };
 
   const handleRegenerateBrief = async () => {
-    if (!detail) return;
-    setRegenBrief(true);
+    if (!detail || regeneratingBrief) return;
+    setRegeneratingBrief(true);
     try {
       const res = await regenerateLeadBrief(detail.lead.id);
       setDetail((prev) => (prev ? { ...prev, lead: res.lead } : prev));
       onLeadUpdated(res.lead);
-      pushToast({ title: 'AI Handoff Brief refreshed' });
+      pushToast({
+        title: 'AI Handoff Brief regenerated',
+        description: '4-point academic, budget & partner university match updated.',
+        variant: 'success',
+      });
     } catch (err) {
       pushToast({
         title: 'Brief regeneration failed',
-        description: err instanceof Error ? err.message : 'Error regenerating brief',
+        description: err instanceof Error ? err.message : 'Unable to regenerate brief.',
         variant: 'error',
       });
     } finally {
-      setRegenBrief(false);
+      setRegeneratingBrief(false);
     }
   };
 
-  const handleSendMessage = async (senderType: 'Counselor' | 'Student', bodyText: string) => {
-    if (!detail || !bodyText.trim() || sendingMsg) return;
-    setSendingMsg(true);
+  const handleSendMessage = async (text: string, asCounselor: boolean) => {
+    if (!detail || !text.trim() || simLoading) return;
+    setSimMessage('');
+    setSimLoading(true);
     try {
+      if (asCounselor && !detail.lead.aiTakeover) {
+        await updateLead(detail.lead.id, { aiTakeover: true });
+      }
       const res = await postLeadMessage(detail.lead.id, {
-        senderType,
+        senderType: asCounselor ? 'Counselor' : 'Student',
         channel: 'WhatsApp',
-        body: bodyText.trim(),
+        body: text.trim(),
       });
-      hydrateFields(res.detail);
+      setDetail(res.detail);
       onLeadUpdated(res.detail.lead);
-      if (senderType === 'Counselor') setCounselorMsg('');
-      else setSimStudentMsg('');
+      if (asCounselor) {
+        pushToast({
+          title: 'WhatsApp reply sent by Counselor',
+          description: 'SLA marked met & AI Autopilot paused.',
+          variant: 'info',
+        });
+      }
     } catch (err) {
       pushToast({
         title: 'Message failed',
-        description: err instanceof Error ? err.message : 'Unable to send message',
+        description: err instanceof Error ? err.message : 'Could not send message.',
         variant: 'error',
       });
     } finally {
-      setSendingMsg(false);
+      setSimLoading(false);
     }
   };
 
-  const copyPortalLink = async () => {
+  const handleVerifyDoc = async (docId: string, docTitle: string) => {
     if (!detail) return;
-    const url = `${window.location.origin}/portal/${detail.lead.magicPortalToken}`;
+    setVerifyingDocId(docId);
     try {
-      await navigator.clipboard.writeText(url);
-      setCopiedPortal(true);
-      pushToast({ title: 'Student Magic Upload Link copied', description: url });
-      setTimeout(() => setCopiedPortal(false), 2500);
-    } catch {
-      pushToast({ title: 'Magic Portal URL', description: url });
+      const res = await verifyLeadDocument(detail.lead.id, docId);
+      setDetail(res.detail);
+      onLeadUpdated(res.lead);
+      pushToast({
+        title: `Verified: ${docTitle}`,
+        description: 'Document status marked AI Verified & synced to Google Sheets.',
+        variant: 'success',
+      });
+    } catch (err) {
+      pushToast({
+        title: 'Verification failed',
+        description: err instanceof Error ? err.message : 'Unable to verify document.',
+        variant: 'error',
+      });
+    } finally {
+      setVerifyingDocId(null);
     }
+  };
+
+  const handleCopyMagicLink = () => {
+    if (!detail) return;
+    const origin = typeof window !== 'undefined' ? window.location.origin : 'https://counselpilot.app';
+    const url = `${origin}/portal/${detail.lead.magicPortalToken}`;
+    navigator.clipboard?.writeText(url).catch(() => {});
+    setCopiedLink(true);
+    pushToast({
+      title: 'Magic Upload Link Copied!',
+      description: `${url} — Ready to paste in WhatsApp`,
+      variant: 'success',
+    });
+    setTimeout(() => setCopiedLink(false), 3000);
   };
 
   const lead = detail?.lead;
-  const sla = lead ? computeSlaStatus(lead) : null;
+  const documents = detail?.documents || [];
+  const messages = detail?.messages || [];
+  const verifiedCount = documents.filter((d) => d.status === 'AI Verified').length;
+  const uniDetails = lead
+    ? lead.aiHandoffBrief.recommendedUniversityDetails ||
+      getRecommendedUniversityDetails(lead.targetCountry, lead.degreeLevel)
+    : [];
 
   return (
-    <div className="fixed inset-0 z-50 flex justify-end">
-      <div className="fixed inset-0 bg-slate-950/50 backdrop-blur-[1px]" onClick={onClose} aria-hidden="true" />
-
-      <section
-        role="dialog"
-        aria-modal="true"
-        aria-label={lead ? `Student 360° profile for ${lead.fullName}` : 'Student 360° profile'}
-        className="relative z-10 w-full max-w-2xl bg-white dark:bg-slate-900 border-l border-slate-200 dark:border-slate-800 shadow-2xl flex flex-col h-full overflow-hidden"
-      >
-        {/* Drawer Header */}
-        <div className="px-6 py-4 border-b border-slate-200 dark:border-slate-800 flex items-start justify-between gap-4">
-          {loading || !lead ? (
-            <div className="flex-1 space-y-2">
-              <div className="h-5 w-48 bg-slate-200 dark:bg-slate-800 rounded animate-pulse" />
-              <div className="h-3.5 w-72 bg-slate-100 dark:bg-slate-800 rounded animate-pulse" />
+    <div
+      className="fixed inset-0 z-50 flex justify-end bg-slate-950/60 backdrop-blur-xs"
+      role="dialog"
+      aria-modal="true"
+      aria-label="Student 360 Dossier"
+    >
+      <div className="fixed inset-0" onClick={onClose} aria-hidden="true" />
+      <div className="relative z-10 w-full max-w-2xl bg-white dark:bg-slate-900 h-full shadow-2xl border-l border-slate-200 dark:border-slate-800 flex flex-col overflow-hidden">
+        {loading || !lead ? (
+          <div className="p-8 space-y-4">
+            <div className="flex justify-between items-center">
+              <div className="h-6 w-48 bg-slate-200 dark:bg-slate-800 rounded animate-pulse" />
+              <button type="button" onClick={onClose} aria-label="Close Drawer" className="p-2">
+                <X className="w-5 h-5" />
+              </button>
             </div>
-          ) : (
-            <div className="min-w-0 flex-1">
-              <div className="flex flex-wrap items-center gap-2.5">
-                <h2 className="font-display text-lg font-bold text-slate-900 dark:text-slate-100 truncate">
-                  {lead.fullName}
-                </h2>
-                <span
-                  className={`inline-flex items-center px-2 py-0.5 rounded text-xs font-mono font-semibold tabular-nums ${
-                    lead.temperature === 'Hot'
-                      ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-300'
-                      : lead.temperature === 'Warm'
-                        ? 'bg-amber-100 text-amber-800 dark:bg-amber-950 dark:text-amber-300'
-                        : 'bg-slate-200 text-slate-700 dark:bg-slate-800 dark:text-slate-300'
-                  }`}
-                >
-                  {lead.aiScore}/100 · {lead.temperature}
-                </span>
-                {sla && !sla.isResolved && (
+            <div className="h-32 bg-slate-100 dark:bg-slate-800 rounded-2xl animate-pulse" />
+            <div className="h-48 bg-slate-100 dark:bg-slate-800 rounded-2xl animate-pulse" />
+          </div>
+        ) : (
+          <>
+            {/* Drawer Header */}
+            <div className="px-5 py-4 border-b border-slate-200 dark:border-slate-800 flex items-start justify-between gap-3 bg-slate-50/80 dark:bg-slate-900">
+              <div>
+                <div className="flex flex-wrap items-center gap-2">
+                  <h2 className="text-lg font-extrabold">{lead.fullName}</h2>
                   <span
-                    className={`inline-flex items-center gap-1 px-2 py-0.5 rounded text-xs font-medium tabular-nums ${
-                      sla.isBreached
-                        ? 'bg-red-100 text-red-800 dark:bg-red-950 dark:text-red-300'
-                        : 'bg-amber-50 text-amber-800 dark:bg-amber-950/60 dark:text-amber-300'
+                    className={`px-2.5 py-0.5 rounded-full text-xs font-extrabold tabular-nums ${
+                      lead.aiScore >= 75
+                        ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
+                        : lead.aiScore >= 45
+                          ? 'bg-amber-500/15 text-amber-700 dark:text-amber-300'
+                          : 'bg-slate-500/15 text-slate-600 dark:text-slate-300'
                     }`}
                   >
-                    <Clock className="w-3 h-3" />
-                    {sla.label}
+                    AI Score: {lead.aiScore}/100 ({lead.temperature})
                   </span>
-                )}
+                </div>
+                <div className="flex flex-wrap items-center gap-3 text-xs text-slate-500 mt-1">
+                  <span className="inline-flex items-center gap-1">
+                    <Phone className="w-3.5 h-3.5" /> {lead.whatsappNumber}
+                  </span>
+                  <span>•</span>
+                  <span>
+                    {COUNTRY_FLAGS[lead.targetCountry]} {lead.targetCountry} ({lead.degreeLevel})
+                  </span>
+                  <span>•</span>
+                  <span>Intake: {lead.targetIntake}</span>
+                </div>
               </div>
 
-              <div className="mt-1.5 flex flex-wrap items-center gap-x-2.5 gap-y-1 text-xs text-slate-600 dark:text-slate-400">
-                <span>{lead.targetCountry}</span>
-                <span aria-hidden="true">·</span>
-                <span>{lead.degreeLevel}</span>
-                <span aria-hidden="true">·</span>
-                <span>{lead.targetIntake}</span>
-                <span aria-hidden="true">·</span>
-                <span className="font-mono tabular-nums">${lead.annualBudgetUsd.toLocaleString()} USD/yr</span>
-                <span aria-hidden="true">·</span>
-                <span>{lead.whatsappNumber}</span>
-              </div>
+              <button
+                type="button"
+                onClick={onClose}
+                className="p-2 rounded-xl hover:bg-slate-200/70 dark:hover:bg-slate-800"
+                aria-label="Close Drawer"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
 
-              <div className="mt-3 flex flex-wrap items-center gap-3">
-                <label htmlFor="drawer-stage-select" className="text-xs font-semibold text-slate-500 dark:text-slate-400">
-                  Stage:
+            {/* Stage Bar + Quick Actions */}
+            <div className="px-5 py-2.5 bg-indigo-50/60 dark:bg-indigo-950/30 border-b border-slate-200 dark:border-slate-800 flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2 text-xs">
+                <label htmlFor="drawer-stage-select" className="font-bold text-slate-500">
+                  Pipeline Stage:
                 </label>
                 <select
                   id="drawer-stage-select"
                   value={lead.stage}
-                  onChange={(e) => void handleStageChange(e.target.value as LeadStage)}
-                  className="rounded-md border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-2.5 py-1 text-xs font-semibold text-slate-900 dark:text-slate-100"
+                  onChange={(e) =>
+                    applyPatch({ stage: e.target.value as LeadStage }, `Stage moved to ${e.target.value}`)
+                  }
+                  className="px-2.5 py-1 rounded-lg bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 font-bold text-indigo-600 dark:text-indigo-400"
                 >
                   {LEAD_STAGES.map((st) => (
                     <option key={st} value={st}>
@@ -317,489 +313,549 @@ export function StudentDrawer({ leadId, counselors, onClose, onLeadUpdated }: St
                   ))}
                 </select>
               </div>
+
+              <button
+                type="button"
+                onClick={() => navigate(`/portal/${lead.magicPortalToken}`)}
+                className="px-3 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold inline-flex items-center gap-1.5"
+              >
+                <ExternalLink className="w-3.5 h-3.5" />
+                <span>Preview Student Upload Portal</span>
+              </button>
             </div>
-          )}
 
-          <button
-            type="button"
-            onClick={onClose}
-            aria-label="Close student drawer"
-            className="p-2 rounded-lg text-slate-500 hover:text-slate-900 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors shrink-0"
-          >
-            <X className="w-5 h-5" />
-          </button>
-        </div>
-
-        {/* Drawer Tabs */}
-        <div
-          role="tablist"
-          aria-label="Student 360 views"
-          className="px-6 border-b border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 flex items-center gap-6 overflow-x-auto"
-        >
-          {[
-            { id: 'brief' as const, label: 'AI Handoff Brief & Profile' },
-            { id: 'chat' as const, label: `Omnichannel Chat (${detail?.messages.length ?? 0})` },
-            { id: 'docs' as const, label: `Visa Documents (${detail?.documents.length ?? 0})` },
-          ].map((t) => (
-            <button
-              key={t.id}
-              type="button"
-              role="tab"
-              aria-selected={tab === t.id}
-              onClick={() => setTab(t.id)}
-              className={`py-3 text-xs font-semibold border-b-2 transition-colors whitespace-nowrap shrink-0 ${
-                tab === t.id
-                  ? 'border-sky-900 dark:border-sky-400 text-sky-900 dark:text-sky-400'
-                  : 'border-transparent text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
-              }`}
-            >
-              {t.label}
-            </button>
-          ))}
-        </div>
-
-        {/* Drawer Body */}
-        <div className="flex-1 overflow-y-auto p-6">
-          {!detail || loading ? (
-            <div className="py-12 text-center text-sm text-slate-500">Loading student 360° profile...</div>
-          ) : tab === 'brief' ? (
-            <div className="space-y-6">
-              {/* 4-Bullet AI Handoff Brief */}
-              <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 p-5 space-y-3">
-                <div className="flex items-center justify-between gap-3">
-                  <div>
-                    <h3 className="font-display text-sm font-bold text-slate-900 dark:text-slate-100">
-                      AI Counselor Handoff Brief
-                    </h3>
-                    <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                      Score breakdown: {detail.lead.scoreBreakdown.rationale}
-                    </p>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => void handleRegenerateBrief()}
-                    disabled={regenBrief}
-                    className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors whitespace-nowrap"
-                  >
-                    <RefreshCw className={`w-3.5 h-3.5 ${regenBrief ? 'animate-spin' : ''}`} />
-                    <span>{regenBrief ? 'Refreshing...' : 'Regenerate Brief'}</span>
-                  </button>
-                </div>
-
-                <ul className="space-y-2.5 text-sm text-slate-700 dark:text-slate-300 pt-2 border-t border-slate-200 dark:border-slate-800">
-                  <li>
-                    <strong className="text-slate-900 dark:text-slate-100">1. Academic Fit:</strong>{' '}
-                    {detail.lead.aiHandoffBrief.academicFitSummary}
-                  </li>
-                  <li>
-                    <strong className="text-slate-900 dark:text-slate-100">2. Budget Readiness (USD):</strong>{' '}
-                    {detail.lead.aiHandoffBrief.budgetReadinessSummary}
-                  </li>
-                  <li>
-                    <strong className="text-slate-900 dark:text-slate-100">3. Key Objections &amp; Risks:</strong>{' '}
-                    {detail.lead.aiHandoffBrief.keyObjections}
-                  </li>
-                  <li>
-                    <strong className="text-slate-900 dark:text-slate-100">4. Top 3 Partner Universities:</strong>{' '}
-                    {detail.lead.aiHandoffBrief.recommendedUniversities.join(' · ')}
-                  </li>
-                </ul>
-              </div>
-
-              {/* Editable Student Profile Form */}
-              <form onSubmit={handleSaveProfile} className="space-y-4">
-                <h3 className="font-display text-sm font-bold text-slate-900 dark:text-slate-100">
-                  Editable Student Profile
-                </h3>
-
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                  <div>
-                    <label htmlFor="edit-name" className="block text-xs font-semibold text-slate-600 dark:text-slate-400 mb-1">
-                      Full Name
-                    </label>
-                    <input
-                      id="edit-name"
-                      type="text"
-                      value={fullName}
-                      onChange={(e) => setFullName(e.target.value)}
-                      className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 py-2 text-sm"
-                    />
-                  </div>
-                  <div>
-                    <label htmlFor="edit-phone" className="block text-xs font-semibold text-slate-600 dark:text-slate-400 mb-1">
-                      WhatsApp Number
-                    </label>
-                    <input
-                      id="edit-phone"
-                      type="text"
-                      value={whatsappNumber}
-                      onChange={(e) => setWhatsappNumber(e.target.value)}
-                      className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 py-2 text-sm font-mono"
-                    />
-                  </div>
-                  <div>
-                    <label htmlFor="edit-country" className="block text-xs font-semibold text-slate-600 dark:text-slate-400 mb-1">
-                      Target Country
-                    </label>
-                    <select
-                      id="edit-country"
-                      value={targetCountry}
-                      onChange={(e) => setTargetCountry(e.target.value as TargetCountry)}
-                      className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 py-2 text-sm"
-                    >
-                      <option value="UK">UK</option>
-                      <option value="Malaysia">Malaysia</option>
-                      <option value="Australia">Australia</option>
-                      <option value="Canada">Canada</option>
-                      <option value="USA">USA</option>
-                    </select>
-                  </div>
-                  <div>
-                    <label htmlFor="edit-degree" className="block text-xs font-semibold text-slate-600 dark:text-slate-400 mb-1">
-                      Degree Level
-                    </label>
-                    <select
-                      id="edit-degree"
-                      value={degreeLevel}
-                      onChange={(e) => setDegreeLevel(e.target.value as DegreeLevel)}
-                      className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 py-2 text-sm"
-                    >
-                      <option value="Foundation">Foundation</option>
-                      <option value="Bachelors">Bachelors</option>
-                      <option value="Masters">Masters</option>
-                      <option value="PhD">PhD</option>
-                    </select>
-                  </div>
-                  <div>
-                    <label htmlFor="edit-gpa" className="block text-xs font-semibold text-slate-600 dark:text-slate-400 mb-1">
-                      Last GPA
-                    </label>
-                    <input
-                      id="edit-gpa"
-                      type="text"
-                      value={lastGpa}
-                      onChange={(e) => setLastGpa(e.target.value)}
-                      className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 py-2 text-sm"
-                    />
-                  </div>
-                  <div>
-                    <label htmlFor="edit-english" className="block text-xs font-semibold text-slate-600 dark:text-slate-400 mb-1">
-                      English Test Status
-                    </label>
-                    <input
-                      id="edit-english"
-                      type="text"
-                      value={englishTestStatus}
-                      onChange={(e) => setEnglishTestStatus(e.target.value)}
-                      className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 py-2 text-sm"
-                    />
-                  </div>
-                  <div>
-                    <label htmlFor="edit-budget" className="block text-xs font-semibold text-slate-600 dark:text-slate-400 mb-1">
-                      Annual Tuition Budget (USD)
-                    </label>
-                    <input
-                      id="edit-budget"
-                      type="number"
-                      value={annualBudgetUsd}
-                      onChange={(e) => setAnnualBudgetUsd(e.target.value)}
-                      className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 py-2 text-sm font-mono tabular-nums"
-                    />
-                  </div>
-                  <div>
-                    <label htmlFor="edit-intake" className="block text-xs font-semibold text-slate-600 dark:text-slate-400 mb-1">
-                      Target Intake
-                    </label>
-                    <input
-                      id="edit-intake"
-                      type="text"
-                      value={targetIntake}
-                      onChange={(e) => setTargetIntake(e.target.value)}
-                      className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 py-2 text-sm"
-                    />
-                  </div>
-                </div>
-
-                <div>
-                  <label htmlFor="edit-counselor" className="block text-xs font-semibold text-slate-600 dark:text-slate-400 mb-1">
-                    Assigned Counselor
-                  </label>
-                  <select
-                    id="edit-counselor"
-                    value={assignedCounselorId}
-                    onChange={(e) => setAssignedCounselorId(e.target.value)}
-                    className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 py-2 text-sm"
-                  >
-                    <option value="">Unassigned</option>
-                    {counselors.map((c) => (
-                      <option key={c.id} value={c.id}>
-                        {c.fullName} ({c.specialtyCountries.join(', ')})
-                      </option>
-                    ))}
-                  </select>
-                </div>
-
-                <div>
-                  <label htmlFor="edit-notes" className="block text-xs font-semibold text-slate-600 dark:text-slate-400 mb-1">
-                    Counselor Notes
-                  </label>
-                  <textarea
-                    id="edit-notes"
-                    rows={3}
-                    value={notes}
-                    onChange={(e) => setNotes(e.target.value)}
-                    className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 py-2 text-sm"
-                  />
-                </div>
-
-                <div className="flex justify-end">
-                  <button
-                    type="submit"
-                    disabled={savingProfile}
-                    className="px-5 py-2.5 text-xs font-semibold text-white bg-sky-900 hover:bg-sky-800 dark:bg-sky-700 dark:hover:bg-sky-600 rounded-lg transition-colors"
-                  >
-                    {savingProfile ? 'Saving & Rescoring...' : 'Save Profile'}
-                  </button>
-                </div>
-              </form>
+            {/* 360° Tabs */}
+            <div className="px-5 border-b border-slate-200 dark:border-slate-800 flex gap-4 bg-white dark:bg-slate-900 overflow-x-auto">
+              <button
+                type="button"
+                onClick={() => setActiveTab('brief')}
+                className={`py-3 text-xs font-bold border-b-2 transition-colors flex items-center gap-1.5 whitespace-nowrap ${
+                  activeTab === 'brief'
+                    ? 'border-indigo-600 text-indigo-600 dark:text-indigo-400'
+                    : 'border-transparent text-slate-500 hover:text-slate-800'
+                }`}
+              >
+                <Sparkles className="w-4 h-4" />
+                <span>AI Handoff Brief &amp; Profile</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setActiveTab('chat')}
+                className={`py-3 text-xs font-bold border-b-2 transition-colors flex items-center gap-1.5 whitespace-nowrap ${
+                  activeTab === 'chat'
+                    ? 'border-indigo-600 text-indigo-600 dark:text-indigo-400'
+                    : 'border-transparent text-slate-500 hover:text-slate-800'
+                }`}
+              >
+                <MessageSquare className="w-4 h-4" />
+                <span>Omnichannel Chat &amp; AI Co-Pilot</span>
+                <span className="px-1.5 py-0.2 rounded-full bg-slate-100 dark:bg-slate-800 text-[10px]">
+                  {messages.length}
+                </span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setActiveTab('docs')}
+                className={`py-3 text-xs font-bold border-b-2 transition-colors flex items-center gap-1.5 whitespace-nowrap ${
+                  activeTab === 'docs'
+                    ? 'border-indigo-600 text-indigo-600 dark:text-indigo-400'
+                    : 'border-transparent text-slate-500 hover:text-slate-800'
+                }`}
+              >
+                <FileCheck className="w-4 h-4" />
+                <span>Visa Docs Checklist</span>
+                <span className="px-1.5 py-0.2 rounded-full bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 text-[10px]">
+                  {verifiedCount}/{documents.length}
+                </span>
+              </button>
             </div>
-          ) : tab === 'chat' ? (
-            <div className="space-y-4">
-              {/* Take Over from AI Bar */}
-              <div className="rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 px-4 py-3 flex items-center justify-between gap-4">
-                <div className="flex items-center gap-2.5 min-w-0">
-                  {detail.lead.aiTakeover ? (
-                    <UserCheck className="w-4 h-4 text-sky-900 dark:text-sky-400 shrink-0" />
-                  ) : (
-                    <Bot className="w-4 h-4 text-emerald-700 dark:text-emerald-400 shrink-0" />
-                  )}
-                  <div className="min-w-0">
-                    <div className="text-xs font-semibold text-slate-900 dark:text-slate-100">
-                      {detail.lead.aiTakeover ? 'Human Counselor Mode Active' : 'CounselPilot AI Co-Pilot Active'}
-                    </div>
-                    <div className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
-                      {detail.lead.aiTakeover
-                        ? 'AI auto-replies paused; counselor handles WhatsApp directly.'
-                        : 'AI automatically replies to incoming student WhatsApp queries.'}
-                    </div>
-                  </div>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => void handleToggleTakeover()}
-                  className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
-                    detail.lead.aiTakeover
-                      ? 'bg-slate-200 dark:bg-slate-800 text-slate-800 dark:text-slate-200'
-                      : 'bg-sky-900 text-white hover:bg-sky-800'
-                  }`}
-                >
-                  {detail.lead.aiTakeover ? 'Resume AI Co-Pilot' : 'Take Over from AI'}
-                </button>
-              </div>
 
-              {/* Message Thread */}
-              <div className="space-y-3 max-h-80 overflow-y-auto p-1">
-                {detail.messages.map((msg) => {
-                  const isStudent = msg.senderType === 'Student';
-                  const isAi = msg.senderType === 'CounselPilot AI';
-                  return (
-                    <div key={msg.id} className={`flex flex-col ${isStudent ? 'items-start' : 'items-end'}`}>
-                      <div className="text-[11px] text-slate-500 dark:text-slate-400 mb-1 flex items-center gap-1.5">
-                        <span className="font-semibold text-slate-700 dark:text-slate-300">{msg.senderName}</span>
-                        <span>·</span>
-                        <span>{msg.senderType}</span>
-                        <span>·</span>
-                        <span>{msg.channel}</span>
+            {/* TAB BODY */}
+            <div className="flex-1 overflow-y-auto p-5 space-y-5">
+              {activeTab === 'brief' && (
+                <>
+                  {/* Deterministic AI Score Breakdown Bar */}
+                  <div className="p-4 rounded-2xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 space-y-2.5">
+                    <div className="flex items-center justify-between text-xs font-bold">
+                      <span>Deterministic + AI Qualification Score Breakdown</span>
+                      <span className="text-indigo-600 dark:text-indigo-400 tabular-nums">
+                        {lead.aiScore} / 100 pts
+                      </span>
+                    </div>
+                    <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-[11px]">
+                      <div className="p-2 rounded-xl bg-white dark:bg-slate-900 border border-slate-200/70 dark:border-slate-700">
+                        <span className="text-slate-400 block">Academic &amp; English</span>
+                        <strong className="text-sm tabular-nums">
+                          {lead.scoreBreakdown.academicFit} / 35
+                        </strong>
                       </div>
-                      <div
-                        className={`max-w-[85%] rounded-xl px-4 py-2.5 text-sm leading-relaxed border ${
-                          isStudent
-                            ? 'bg-white dark:bg-slate-950 border-slate-200 dark:border-slate-800 text-slate-900 dark:text-slate-100'
-                            : isAi
-                              ? 'bg-emerald-50 dark:bg-emerald-950/40 border-emerald-200 dark:border-emerald-900 text-slate-900 dark:text-slate-100'
-                              : 'bg-sky-900 border-sky-900 text-white'
-                        }`}
+                      <div className="p-2 rounded-xl bg-white dark:bg-slate-900 border border-slate-200/70 dark:border-slate-700">
+                        <span className="text-slate-400 block">Financial Fit (USD)</span>
+                        <strong className="text-sm tabular-nums">
+                          {lead.scoreBreakdown.financialReadiness} / 30
+                        </strong>
+                      </div>
+                      <div className="p-2 rounded-xl bg-white dark:bg-slate-900 border border-slate-200/70 dark:border-slate-700">
+                        <span className="text-slate-400 block">Intake Urgency</span>
+                        <strong className="text-sm tabular-nums">
+                          {lead.scoreBreakdown.intakeUrgency} / 20
+                        </strong>
+                      </div>
+                      <div className="p-2 rounded-xl bg-white dark:bg-slate-900 border border-slate-200/70 dark:border-slate-700">
+                        <span className="text-slate-400 block">Engagement Velocity</span>
+                        <strong className="text-sm tabular-nums">
+                          {lead.scoreBreakdown.engagementVelocity} / 15
+                        </strong>
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* 4-Bullet Executive AI Handoff Summary */}
+                  <div className="p-4 rounded-2xl bg-gradient-to-br from-indigo-50/80 to-emerald-50/50 dark:from-indigo-950/40 dark:to-emerald-950/20 border border-indigo-200/70 dark:border-indigo-800/60 space-y-3">
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="flex items-center gap-2 text-xs font-extrabold uppercase tracking-wider text-indigo-700 dark:text-indigo-300">
+                        <Bot className="w-4 h-4" />
+                        <span>4-Point AI Counselor Handoff Brief</span>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={handleRegenerateBrief}
+                        disabled={regeneratingBrief}
+                        className="px-2.5 py-1 rounded-lg bg-white/80 dark:bg-slate-900/80 border border-indigo-200 dark:border-indigo-700 text-[11px] font-bold text-indigo-600 dark:text-indigo-300 flex items-center gap-1 hover:bg-white disabled:opacity-50"
                       >
-                        {msg.body}
+                        <RefreshCw className={`w-3 h-3 ${regeneratingBrief ? 'animate-spin' : ''}`} />
+                        <span>Regenerate</span>
+                      </button>
+                    </div>
+
+                    <ul className="space-y-2.5 text-xs leading-relaxed">
+                      <li className="flex items-start gap-2">
+                        <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" />
+                        <div>
+                          <strong>Academic &amp; English Fit:</strong>{' '}
+                          {lead.aiHandoffBrief.academicFitSummary}
+                        </div>
+                      </li>
+                      <li className="flex items-start gap-2">
+                        <DollarSign className="w-4 h-4 text-indigo-600 shrink-0 mt-0.5" />
+                        <div>
+                          <strong>Budget Readiness (USD):</strong>{' '}
+                          {lead.aiHandoffBrief.budgetReadinessSummary}
+                        </div>
+                      </li>
+                      <li className="flex items-start gap-2">
+                        <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
+                        <div>
+                          <strong>Key Objections &amp; Risk Notes:</strong>{' '}
+                          {lead.aiHandoffBrief.keyObjections}
+                        </div>
+                      </li>
+                      <li className="flex items-start gap-2">
+                        <GraduationCap className="w-4 h-4 text-violet-600 shrink-0 mt-0.5" />
+                        <div className="w-full">
+                          <strong>Top 3 Recommended Partner Universities:</strong>
+                          <div className="mt-2 space-y-1.5">
+                            {uniDetails.map((uni, i) => (
+                              <div
+                                key={i}
+                                className="p-2.5 rounded-xl bg-white/90 dark:bg-slate-900/90 border border-slate-200/80 dark:border-slate-700 flex items-center justify-between gap-2"
+                              >
+                                <div>
+                                  <p className="font-bold">{uni.name}</p>
+                                  <p className="text-[11px] text-slate-500">{uni.program}</p>
+                                </div>
+                                <div className="text-right shrink-0">
+                                  <span className="font-bold text-indigo-600 dark:text-indigo-400">
+                                    ${uni.tuitionUsd.toLocaleString()}/yr
+                                  </span>
+                                  <span className="block text-[10px] text-emerald-600 font-semibold">
+                                    Comm: ~${uni.estCommissionUsd.toLocaleString()}
+                                  </span>
+                                </div>
+                              </div>
+                            ))}
+                          </div>
+                        </div>
+                      </li>
+                    </ul>
+                  </div>
+
+                  {/* Editable Student Profile Fields */}
+                  <div className="space-y-3">
+                    <h3 className="text-xs font-extrabold uppercase tracking-wider text-slate-400">
+                      Editable Student Profile (Auto-Recalculates AI Score)
+                    </h3>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+                      <div>
+                        <label className="block font-semibold text-slate-500 mb-1">
+                          Target Country
+                        </label>
+                        <select
+                          value={targetCountry}
+                          onChange={(e) => {
+                            const val = e.target.value as TargetCountry;
+                            setTargetCountry(val);
+                            applyPatch({ targetCountry: val }, 'Country & checklist updated');
+                          }}
+                          className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 font-semibold"
+                        >
+                          {(['UK', 'Malaysia', 'Australia', 'Canada', 'USA'] as TargetCountry[]).map(
+                            (c) => (
+                              <option key={c} value={c}>
+                                {c}
+                              </option>
+                            ),
+                          )}
+                        </select>
+                      </div>
+
+                      <div>
+                        <label className="block font-semibold text-slate-500 mb-1">
+                          Degree Level
+                        </label>
+                        <select
+                          value={degreeLevel}
+                          onChange={(e) => {
+                            const val = e.target.value as DegreeLevel;
+                            setDegreeLevel(val);
+                            applyPatch({ degreeLevel: val }, 'Degree level & checklist updated');
+                          }}
+                          className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 font-semibold"
+                        >
+                          <option value="Foundation">Foundation</option>
+                          <option value="Bachelors">Bachelor&apos;s</option>
+                          <option value="Masters">Master&apos;s</option>
+                          <option value="PhD">PhD</option>
+                        </select>
+                      </div>
+
+                      <div>
+                        <label className="block font-semibold text-slate-500 mb-1">
+                          Annual Tuition Budget (USD)
+                        </label>
+                        <input
+                          type="number"
+                          step={500}
+                          value={annualBudgetUsd}
+                          onChange={(e) => setAnnualBudgetUsd(Number(e.target.value) || 0)}
+                          onBlur={() => applyPatch({ annualBudgetUsd }, 'Budget & AI Score updated')}
+                          className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 font-semibold"
+                        />
+                      </div>
+
+                      <div>
+                        <label className="block font-semibold text-slate-500 mb-1">
+                          English Test Status
+                        </label>
+                        <input
+                          type="text"
+                          value={englishTestStatus}
+                          onChange={(e) => setEnglishTestStatus(e.target.value)}
+                          onBlur={() =>
+                            applyPatch({ englishTestStatus }, 'English proficiency updated')
+                          }
+                          className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 font-semibold"
+                        />
+                      </div>
+
+                      <div>
+                        <label className="block font-semibold text-slate-500 mb-1">
+                          Last Academic GPA
+                        </label>
+                        <input
+                          type="text"
+                          value={lastGpa}
+                          onChange={(e) => setLastGpa(e.target.value)}
+                          onBlur={() => applyPatch({ lastGpa }, 'Academic GPA updated')}
+                          className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 font-semibold"
+                        />
+                      </div>
+
+                      <div>
+                        <label className="block font-semibold text-slate-500 mb-1">
+                          Target Intake
+                        </label>
+                        <select
+                          value={targetIntake}
+                          onChange={(e) => {
+                            const val = e.target.value;
+                            setTargetIntake(val);
+                            applyPatch({ targetIntake: val }, 'Intake updated');
+                          }}
+                          className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 font-semibold"
+                        >
+                          <option value="Jan 2027">Jan 2027</option>
+                          <option value="Feb 2027">Feb 2027</option>
+                          <option value="May 2027">May 2027</option>
+                          <option value="Sep 2027">Sep 2027</option>
+                          <option value="Sep 2028">Sep 2028</option>
+                        </select>
+                      </div>
+
+                      <div>
+                        <label className="block font-semibold text-slate-500 mb-1">
+                          Assigned Counselor
+                        </label>
+                        <select
+                          value={assignedCounselorId}
+                          onChange={(e) => {
+                            const val = e.target.value || null;
+                            setAssignedCounselorId(val || '');
+                            applyPatch({ assignedCounselorId: val }, 'Counselor reassigned');
+                          }}
+                          className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 font-semibold"
+                        >
+                          <option value="">Unassigned</option>
+                          {counselors.map((c) => (
+                            <option key={c.id} value={c.id}>
+                              {c.fullName}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+
+                      <div>
+                        <label className="block font-semibold text-slate-500 mb-1">
+                          Counselor Notes
+                        </label>
+                        <input
+                          type="text"
+                          value={notes}
+                          onChange={(e) => setNotes(e.target.value)}
+                          onBlur={() => applyPatch({ notes }, 'Counselor notes synced to Sheets')}
+                          className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 font-medium"
+                        />
                       </div>
                     </div>
-                  );
-                })}
-              </div>
+                  </div>
+                </>
+              )}
 
-              {/* Quick WhatsApp Templates */}
-              <div className="pt-2 border-t border-slate-200 dark:border-slate-800">
-                <div className="text-[11px] font-semibold text-slate-500 dark:text-slate-400 mb-2">
-                  Quick WhatsApp Templates
-                </div>
-                <div className="flex flex-wrap gap-2">
-                  {[
-                    {
-                      label: 'Request Transcripts',
-                      body: `Hi ${detail.lead.fullName.split(' ')[0]}, please upload your academic transcripts & passport scan via your secure portal link so we can apply this week.`,
-                    },
-                    {
-                      label: 'Book Counseling Call',
-                      body: `Hi ${detail.lead.fullName.split(' ')[0]}, let’s hop on a 15-min call today to finalize your top 3 ${detail.lead.targetCountry} universities for ${detail.lead.targetIntake}.`,
-                    },
-                    {
-                      label: 'Share Tuition Breakdown',
-                      body: `With your $${detail.lead.annualBudgetUsd.toLocaleString()} USD budget, ${detail.lead.aiHandoffBrief.recommendedUniversities[0]} fits well after merit scholarship. Shall I lock your shortlist?`,
-                    },
-                  ].map((tpl) => (
+              {activeTab === 'chat' && (
+                <div className="flex flex-col h-full space-y-3">
+                  {/* Take Over from AI Control Banner */}
+                  <div className="p-3 rounded-xl bg-slate-100 dark:bg-slate-800 flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-2 text-xs">
+                      <Bot className="w-4 h-4 text-indigo-600" />
+                      <span>
+                        <strong>AI Autopilot:</strong>{' '}
+                        {lead.aiTakeover
+                          ? 'Paused (Human Counselor Active)'
+                          : 'Active (Auto-qualifying on WhatsApp)'}
+                      </span>
+                    </div>
                     <button
-                      key={tpl.label}
                       type="button"
-                      onClick={() => setCounselorMsg(tpl.body)}
-                      className="px-2.5 py-1.5 rounded-md border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-700 transition-colors"
-                    >
-                      {tpl.label}
-                    </button>
-                  ))}
-                </div>
-              </div>
-
-              {/* Counselor Reply Box */}
-              <form
-                onSubmit={(e) => {
-                  e.preventDefault();
-                  void handleSendMessage('Counselor', counselorMsg);
-                }}
-                className="flex gap-2"
-              >
-                <label htmlFor="counselor-reply-input" className="sr-only">
-                  Send WhatsApp reply as Counselor
-                </label>
-                <input
-                  id="counselor-reply-input"
-                  type="text"
-                  value={counselorMsg}
-                  onChange={(e) => setCounselorMsg(e.target.value)}
-                  placeholder="Reply as counselor on WhatsApp..."
-                  className="flex-1 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 py-2 text-sm"
-                />
-                <button
-                  type="submit"
-                  disabled={sendingMsg || !counselorMsg.trim()}
-                  className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-sky-900 hover:bg-sky-800 disabled:opacity-50 rounded-lg whitespace-nowrap"
-                >
-                  <Send className="w-3.5 h-3.5" />
-                  <span>Send</span>
-                </button>
-              </form>
-
-              {/* Live Student Message Simulator */}
-              <form
-                onSubmit={(e) => {
-                  e.preventDefault();
-                  void handleSendMessage('Student', simStudentMsg);
-                }}
-                className="rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 p-3 space-y-2"
-              >
-                <label
-                  htmlFor="sim-student-input"
-                  className="block text-xs font-semibold text-slate-700 dark:text-slate-300"
-                >
-                  Live Demo Simulator — Simulate Incoming Student Reply
-                </label>
-                <div className="flex gap-2">
-                  <input
-                    id="sim-student-input"
-                    type="text"
-                    value={simStudentMsg}
-                    onChange={(e) => setSimStudentMsg(e.target.value)}
-                    placeholder="e.g. Does Hertfordshire accept MOI letter or require IELTS?"
-                    className="flex-1 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-2 text-xs"
-                  />
-                  <button
-                    type="submit"
-                    disabled={sendingMsg || !simStudentMsg.trim()}
-                    className="px-3 py-2 text-xs font-semibold rounded-lg bg-slate-900 dark:bg-slate-700 text-white hover:bg-slate-800 disabled:opacity-50 whitespace-nowrap"
-                  >
-                    Simulate Student
-                  </button>
-                </div>
-              </form>
-            </div>
-          ) : (
-            <div className="space-y-4">
-              <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                <div>
-                  <h3 className="font-display text-sm font-bold text-slate-900 dark:text-slate-100">
-                    {detail.lead.targetCountry} {detail.lead.degreeLevel} Visa Checklist
-                  </h3>
-                  <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-                    Share the passwordless magic link so {detail.lead.fullName.split(' ')[0]} can upload &amp; verify
-                    documents.
-                  </p>
-                </div>
-
-                <div className="flex items-center gap-2 shrink-0">
-                  <button
-                    type="button"
-                    onClick={() => void copyPortalLink()}
-                    className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold rounded-lg bg-sky-900 hover:bg-sky-800 text-white transition-colors whitespace-nowrap"
-                  >
-                    {copiedPortal ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
-                    <span>{copiedPortal ? 'Copied Link' : 'Copy Student Magic Upload Link'}</span>
-                  </button>
-                  <Link
-                    to={`/portal/${detail.lead.magicPortalToken}`}
-                    className="inline-flex items-center gap-1 px-3 py-2 text-xs font-medium rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 hover:bg-slate-100 dark:hover:bg-slate-800 whitespace-nowrap"
-                  >
-                    <span>Open Portal</span>
-                    <ExternalLink className="w-3.5 h-3.5" />
-                  </Link>
-                </div>
-              </div>
-
-              <div className="divide-y divide-slate-200 dark:divide-slate-800 border border-slate-200 dark:border-slate-800 rounded-xl bg-white dark:bg-slate-900">
-                {detail.documents.map((doc) => (
-                  <div key={doc.id} className="p-4 flex items-start justify-between gap-4">
-                    <div className="min-w-0 space-y-1">
-                      <div className="flex items-center gap-2">
-                        <span className="font-semibold text-sm text-slate-900 dark:text-slate-100">
-                          {doc.docTitle}
-                        </span>
-                      </div>
-                      <p className="text-xs text-slate-500 dark:text-slate-400">{doc.description}</p>
-                      {doc.fileName && (
-                        <div className="text-xs font-mono text-slate-700 dark:text-slate-300 pt-1">
-                          File: {doc.fileName}
-                        </div>
-                      )}
-                      {doc.aiVerificationNotes && (
-                        <div className="text-xs text-slate-700 dark:text-slate-300 bg-slate-50 dark:bg-slate-950 rounded px-2.5 py-1.5 border border-slate-200 dark:border-slate-800 mt-1">
-                          {doc.aiVerificationNotes}
-                        </div>
-                      )}
-                    </div>
-
-                    <span
-                      className={`inline-flex items-center gap-1 px-2.5 py-1 rounded text-xs font-semibold whitespace-nowrap shrink-0 ${
-                        doc.status === 'AI Verified'
-                          ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-300'
-                          : doc.status === 'Rejected'
-                            ? 'bg-red-100 text-red-800 dark:bg-red-950 dark:text-red-300'
-                            : doc.status === 'Uploaded'
-                              ? 'bg-amber-100 text-amber-800 dark:bg-amber-950 dark:text-amber-300'
-                              : 'bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-400'
+                      onClick={() =>
+                        applyPatch(
+                          { aiTakeover: !lead.aiTakeover },
+                          !lead.aiTakeover ? 'Counselor took over chat' : 'AI Autopilot resumed',
+                        )
+                      }
+                      className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-colors ${
+                        lead.aiTakeover ? 'bg-emerald-600 text-white' : 'bg-indigo-600 text-white'
                       }`}
                     >
-                      {doc.status === 'AI Verified' ? (
-                        <FileCheck2 className="w-3.5 h-3.5" />
-                      ) : doc.status === 'Rejected' ? (
-                        <AlertTriangle className="w-3.5 h-3.5" />
-                      ) : null}
-                      <span>{doc.status}</span>
-                    </span>
+                      {lead.aiTakeover ? 'Resume AI Autopilot' : 'Take Over from AI'}
+                    </button>
                   </div>
-                ))}
-              </div>
+
+                  {/* Message Thread */}
+                  <div className="flex-1 space-y-3 overflow-y-auto p-3 rounded-2xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 min-h-[260px]">
+                    {messages.map((m) => {
+                      const isStudent = m.senderType === 'Student';
+                      const isAI = m.senderType === 'CounselPilot AI';
+                      const timeStr = new Date(m.createdAt).toLocaleTimeString([], {
+                        hour: '2-digit',
+                        minute: '2-digit',
+                      });
+
+                      return (
+                        <div
+                          key={m.id}
+                          className={`flex flex-col ${isStudent ? 'items-start' : 'items-end'}`}
+                        >
+                          <div className="flex items-center gap-1.5 text-[10px] text-slate-400 mb-1">
+                            <span className="font-bold">
+                              {isAI
+                                ? '🤖 CounselPilot AI'
+                                : isStudent
+                                  ? `🎓 ${m.senderName}`
+                                  : `👤 ${m.senderName}`}
+                            </span>
+                            <span>• {m.channel}</span>
+                            <span>• {timeStr}</span>
+                          </div>
+                          <div
+                            className={`max-w-[85%] px-3.5 py-2.5 rounded-2xl text-xs leading-relaxed ${
+                              isStudent
+                                ? 'bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-bl-sm'
+                                : isAI
+                                  ? 'bg-indigo-600 text-white rounded-br-sm'
+                                  : 'bg-emerald-600 text-white rounded-br-sm'
+                            }`}
+                          >
+                            {m.body}
+                          </div>
+                        </div>
+                      );
+                    })}
+                    {simLoading && (
+                      <div className="text-xs text-indigo-500 flex items-center gap-1.5">
+                        <RefreshCw className="w-3.5 h-3.5 animate-spin" />
+                        <span>CounselPilot AI drafting response...</span>
+                      </div>
+                    )}
+                  </div>
+
+                  {/* Quick WhatsApp Templates */}
+                  <div className="flex flex-wrap gap-1.5">
+                    {[
+                      `Hi ${lead.fullName.split(' ')[0]}, please upload your Passport & Transcripts here: /portal/${lead.magicPortalToken}`,
+                      `Great news! ${uniDetails[0]?.name || lead.targetCountry} offers ${uniDetails[0]?.scholarship || 'merit scholarships'} for ${lead.targetIntake}.`,
+                      `Are you free today at 5:00 PM BST for a quick 10-min Zoom counseling call?`,
+                    ].map((tpl, i) => (
+                      <button
+                        key={i}
+                        type="button"
+                        onClick={() => handleSendMessage(tpl, true)}
+                        className="px-2.5 py-1 rounded-lg bg-emerald-500/10 hover:bg-emerald-500/20 text-emerald-700 dark:text-emerald-300 border border-emerald-500/20 text-[11px] font-medium truncate max-w-full"
+                      >
+                        + Template {i + 1}: {tpl.slice(0, 46)}...
+                      </button>
+                    ))}
+                  </div>
+
+                  {/* Live Demo Message Simulator */}
+                  <div className="p-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 space-y-2">
+                    <div className="flex items-center justify-between text-[11px] text-slate-400">
+                      <span>Live Sales Demo Simulator (Test Student Reply or Counselor Reply)</span>
+                    </div>
+                    <div className="flex gap-2">
+                      <input
+                        type="text"
+                        value={simMessage}
+                        onChange={(e) => setSimMessage(e.target.value)}
+                        placeholder="Type a message..."
+                        aria-label="Simulate chat message"
+                        className="flex-1 px-3 py-2 rounded-xl bg-slate-100 dark:bg-slate-800 text-xs focus:outline-none"
+                      />
+                      <button
+                        type="button"
+                        disabled={simLoading}
+                        onClick={() => handleSendMessage(simMessage, false)}
+                        className="px-3 py-2 rounded-xl bg-slate-800 dark:bg-slate-700 hover:bg-slate-700 text-white text-xs font-bold disabled:opacity-50"
+                        title="Simulate Student Sending This Message"
+                      >
+                        As Student
+                      </button>
+                      <button
+                        type="button"
+                        disabled={simLoading}
+                        onClick={() => handleSendMessage(simMessage, true)}
+                        className="px-3 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold disabled:opacity-50"
+                        title="Send as Counselor"
+                      >
+                        Send
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              )}
+
+              {activeTab === 'docs' && (
+                <div className="space-y-4">
+                  {/* Magic Upload Link Bar */}
+                  <div className="p-4 rounded-2xl bg-indigo-50/80 dark:bg-indigo-950/40 border border-indigo-200 dark:border-indigo-800 flex flex-wrap items-center justify-between gap-3">
+                    <div>
+                      <p className="text-xs font-extrabold text-indigo-800 dark:text-indigo-200">
+                        Passwordless Student Magic Upload Link
+                      </p>
+                      <p className="text-[11px] text-slate-500 font-mono mt-0.5">
+                        /portal/{lead.magicPortalToken}
+                      </p>
+                    </div>
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={handleCopyMagicLink}
+                        className="px-3 py-2 rounded-xl bg-white dark:bg-slate-900 border border-indigo-200 dark:border-indigo-700 text-xs font-bold flex items-center gap-1.5 hover:bg-indigo-50"
+                      >
+                        {copiedLink ? (
+                          <>
+                            <Check className="w-3.5 h-3.5 text-emerald-600" />
+                            <span>Copied!</span>
+                          </>
+                        ) : (
+                          <>
+                            <Copy className="w-3.5 h-3.5 text-indigo-600" />
+                            <span>Copy Student Magic Upload Link</span>
+                          </>
+                        )}
+                      </button>
+                    </div>
+                  </div>
+
+                  {/* Dynamic Country + Degree Checklist */}
+                  <div className="space-y-2.5">
+                    {documents.map((doc) => (
+                      <div
+                        key={doc.id}
+                        className="p-3.5 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 flex flex-wrap items-center justify-between gap-3"
+                      >
+                        <div className="space-y-1 max-w-md">
+                          <div className="flex items-center gap-2">
+                            <span className="text-xs font-bold">{doc.docTitle}</span>
+                            <span className="px-1.5 py-0.2 rounded bg-slate-100 dark:bg-slate-800 text-[10px] text-slate-500">
+                              {doc.docCode}
+                            </span>
+                          </div>
+                          {doc.aiVerificationNotes ? (
+                            <p className="text-[11px] text-emerald-600 dark:text-emerald-400 font-medium">
+                              ✓ {doc.aiVerificationNotes}
+                            </p>
+                          ) : (
+                            <p className="text-[11px] text-slate-400">
+                              Awaiting student upload via Magic Link
+                            </p>
+                          )}
+                        </div>
+
+                        <div className="flex items-center gap-2">
+                          <span
+                            className={`px-2.5 py-1 rounded-full text-[11px] font-bold ${
+                              doc.status === 'AI Verified'
+                                ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
+                                : doc.status === 'Uploaded'
+                                  ? 'bg-sky-500/15 text-sky-700 dark:text-sky-300'
+                                  : doc.status === 'Rejected'
+                                    ? 'bg-rose-500/15 text-rose-700 dark:text-rose-300'
+                                    : 'bg-slate-100 dark:bg-slate-800 text-slate-500'
+                            }`}
+                          >
+                            {doc.status}
+                          </span>
+
+                          {doc.status !== 'AI Verified' && (
+                            <button
+                              type="button"
+                              disabled={verifyingDocId === doc.id}
+                              onClick={() => handleVerifyDoc(doc.id, doc.docTitle)}
+                              className="px-2.5 py-1 rounded-lg bg-indigo-50 hover:bg-indigo-100 dark:bg-indigo-950 text-indigo-600 dark:text-indigo-300 text-[11px] font-bold disabled:opacity-50"
+                            >
+                              {verifyingDocId === doc.id ? 'Verifying...' : 'Verify'}
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
             </div>
-          )}
-        </div>
-      </section>
+          </>
+        )}
+      </div>
     </div>
   );
 }

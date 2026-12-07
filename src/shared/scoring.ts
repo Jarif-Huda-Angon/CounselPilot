@@ -6,6 +6,7 @@ import type {
   LeadScoreBreakdown,
   LeadSource,
   LeadTemperature,
+  RecommendedUniversityDetail,
   StudentDocument,
   TargetCountry,
 } from './types.ts';
@@ -27,12 +28,137 @@ export const COUNTRY_COMMISSION_USD: Record<TargetCountry, number> = {
 };
 
 export const RECOMMENDED_UNIVERSITIES: Record<TargetCountry, string[]> = {
-  UK: ['University of Hertfordshire', 'Coventry University', 'University of Portsmouth'],
-  Malaysia: ['Asia Pacific University (APU)', "Taylor's University", 'University of Nottingham Malaysia'],
-  Australia: ['Deakin University', 'Macquarie University', 'University of Wollongong'],
-  Canada: ['University of Windsor', 'Memorial University of Newfoundland', 'Seneca Polytechnic'],
-  USA: ['University of South Florida', 'Arizona State University', 'University of Texas at Arlington'],
+  UK: ['University of Hertfordshire', 'De Montfort University Leicester', 'University of East London (UEL)'],
+  Malaysia: ['Asia Pacific University (APU)', "Taylor's University", 'INTI International University'],
+  Australia: ['Macquarie University Sydney', 'Deakin University Melbourne', 'Edith Cowan University (ECU) Perth'],
+  Canada: ['University of Windsor', 'Memorial University of Newfoundland', 'Yorkville University Toronto'],
+  USA: ['University of North Texas (UNT)', 'Arizona State University (ASU)', 'Webster University St. Louis'],
 };
+
+export function getRecommendedUniversityDetails(
+  country: TargetCountry,
+  degree: DegreeLevel,
+): RecommendedUniversityDetail[] {
+  const degreeLabel = degree === 'Bachelors' ? "Bachelor's" : degree === 'Masters' ? "Master's" : degree;
+  const catalog: Record<TargetCountry, RecommendedUniversityDetail[]> = {
+    UK: [
+      {
+        name: 'University of Hertfordshire',
+        program: `${degreeLabel} in Computer Science / Business`,
+        tuitionUsd: 16200,
+        scholarship: '$2,500 Early Bird Bursary',
+        estCommissionUsd: 2430,
+      },
+      {
+        name: 'De Montfort University Leicester',
+        program: `${degreeLabel} in Data Analytics & Management`,
+        tuitionUsd: 15800,
+        scholarship: '$2,000 South Asia Merit Award',
+        estCommissionUsd: 2370,
+      },
+      {
+        name: 'University of East London (UEL)',
+        program: `${degreeLabel} in International Business`,
+        tuitionUsd: 14900,
+        scholarship: '$1,500 Vice-Chancellor Grant',
+        estCommissionUsd: 2235,
+      },
+    ],
+    Malaysia: [
+      {
+        name: 'Asia Pacific University (APU)',
+        program: `${degreeLabel} in Software Engineering (Dual UK Award)`,
+        tuitionUsd: 6800,
+        scholarship: '15% Merit Tuition Waiver',
+        estCommissionUsd: 1150,
+      },
+      {
+        name: "Taylor's University",
+        program: `${degreeLabel} in Business & Finance`,
+        tuitionUsd: 8200,
+        scholarship: '$1,000 ASEAN/SAARC Grant',
+        estCommissionUsd: 1380,
+      },
+      {
+        name: 'INTI International University',
+        program: `${degreeLabel} in Information Technology`,
+        tuitionUsd: 5600,
+        scholarship: '20% Academic Excellence Grant',
+        estCommissionUsd: 980,
+      },
+    ],
+    Australia: [
+      {
+        name: 'Macquarie University Sydney',
+        program: `${degreeLabel} in Information Systems`,
+        tuitionUsd: 22400,
+        scholarship: 'AUD $5,000 SAARC Scholarship',
+        estCommissionUsd: 3360,
+      },
+      {
+        name: 'Deakin University Melbourne',
+        program: `${degreeLabel} in Business Analytics`,
+        tuitionUsd: 21000,
+        scholarship: '20% STEM Merit Bursary',
+        estCommissionUsd: 3150,
+      },
+      {
+        name: 'Edith Cowan University (ECU) Perth',
+        program: `${degreeLabel} in Cyber Security`,
+        tuitionUsd: 19200,
+        scholarship: '20% International Tuition Reduction',
+        estCommissionUsd: 2880,
+      },
+    ],
+    Canada: [
+      {
+        name: 'University of Windsor',
+        program: `${degreeLabel} in Applied Computing`,
+        tuitionUsd: 18500,
+        scholarship: '$2,000 Entrance Bursary',
+        estCommissionUsd: 2590,
+      },
+      {
+        name: 'Memorial University of Newfoundland',
+        program: `${degreeLabel} in Engineering & Management`,
+        tuitionUsd: 15200,
+        scholarship: 'Low-Tuition Public Tier',
+        estCommissionUsd: 2120,
+      },
+      {
+        name: 'Yorkville University Toronto',
+        program: `${degreeLabel} in Project Management`,
+        tuitionUsd: 17400,
+        scholarship: '$3,000 Regional Grant',
+        estCommissionUsd: 2610,
+      },
+    ],
+    USA: [
+      {
+        name: 'University of North Texas (UNT)',
+        program: `${degreeLabel} in Data Science`,
+        tuitionUsd: 17800,
+        scholarship: '$3,000 Competitive Scholarship',
+        estCommissionUsd: 2490,
+      },
+      {
+        name: 'Arizona State University (ASU)',
+        program: `${degreeLabel} in Computer Systems`,
+        tuitionUsd: 24500,
+        scholarship: '$4,000 New American University Award',
+        estCommissionUsd: 3430,
+      },
+      {
+        name: 'Webster University St. Louis',
+        program: `${degreeLabel} in MBA / IT Management`,
+        tuitionUsd: 16400,
+        scholarship: '$2,500 Global Citizen Award',
+        estCommissionUsd: 2290,
+      },
+    ],
+  };
+  return catalog[country];
+}
 
 export interface ScoreLeadInput {
   targetCountry: TargetCountry;
@@ -450,6 +576,7 @@ export function buildDeterministicBrief(lead: {
     budgetReadinessSummary: budgetNote,
     keyObjections: objectionNote,
     recommendedUniversities: RECOMMENDED_UNIVERSITIES[lead.targetCountry],
+    recommendedUniversityDetails: getRecommendedUniversityDetails(lead.targetCountry, lead.degreeLevel),
     generatedAt: new Date().toISOString(),
     mode: 'deterministic_offline',
   };

@@ -34,10 +34,12 @@ export interface Tenant {
   name: string;
   brandDisplayName: string;
   tagline: string;
+  city?: string;
   primaryCountry: string;
   slaMinutes: number;
   googleSheetId: string;
   liveSheetSync: boolean;
+  whatsappPhoneId?: string;
 }
 
 export interface User {
@@ -60,11 +62,20 @@ export interface LeadScoreBreakdown {
   rationale: string;
 }
 
+export interface RecommendedUniversityDetail {
+  name: string;
+  program: string;
+  tuitionUsd: number;
+  scholarship: string;
+  estCommissionUsd: number;
+}
+
 export interface AiHandoffBrief {
   academicFitSummary: string;
   budgetReadinessSummary: string;
   keyObjections: string;
   recommendedUniversities: string[];
+  recommendedUniversityDetails?: RecommendedUniversityDetail[];
   generatedAt: string;
   mode: 'gemini' | 'deterministic_offline';
 }

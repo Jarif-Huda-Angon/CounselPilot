@@ -1,28 +1,64 @@
-import React, { useEffect, useState } from 'react';
-import { Link, useParams } from 'react-router-dom';
+import { useEffect, useState } from 'react';
+import { Link, useNavigate, useParams } from 'react-router-dom';
 import {
-  Upload,
-  FileCheck2,
   AlertTriangle,
-  Clock,
+  CheckCircle2,
+  RefreshCw,
   ShieldCheck,
-  ArrowLeft,
+  Upload,
 } from 'lucide-react';
 import { useToast } from '../components/Toast.tsx';
-import { fetchPortal, uploadPortalDocument } from '../lib/api.ts';
-import type { Lead, StudentDocument, Tenant, User } from '../shared/types.ts';
+import { WorkspaceShell } from '../components/WorkspaceShell.tsx';
+import { useTenant } from '../context/TenantContext.tsx';
+import { fetchLeads, fetchPortal, uploadPortalDocument } from '../lib/api.ts';
+import type { Lead, StudentDocument, TargetCountry, Tenant, User } from '../shared/types.ts';
+
+const COUNTRY_FLAGS: Record<TargetCountry, string> = {
+  UK: '🇬🇧',
+  Malaysia: '🇲🇾',
+  Australia: '🇦🇺',
+  Canada: '🇨🇦',
+  USA: '🇺🇸',
+};
+
+const DEGREE_DISPLAY: Record<string, string> = {
+  Foundation: 'Foundation',
+  Bachelors: "Bachelor's",
+  Masters: "Master's",
+  PhD: 'PhD',
+};
+
+function getInitials(name: string): string {
+  return name
+    .split(' ')
+    .filter(Boolean)
+    .slice(0, 2)
+    .map((p) => p[0].toUpperCase())
+    .join('');
+}
 
 export function PortalPage() {
   const { token } = useParams<{ token: string }>();
+  const navigate = useNavigate();
   const { pushToast } = useToast();
+  const { activeTenantId, triggerWorkspaceRefresh } = useTenant();
 
   const [lead, setLead] = useState<Lead | null>(null);
   const [documents, setDocuments] = useState<StudentDocument[]>([]);
   const [counselor, setCounselor] = useState<User | null>(null);
   const [tenant, setTenant] = useState<Tenant | null>(null);
+  const [tenantLeads, setTenantLeads] = useState<Lead[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [uploadingId, setUploadingId] = useState<string | null>(null);
+
+  useEffect(() => {
+    fetchLeads(activeTenantId)
+      .then((res) => setTenantLeads(res.leads))
+      .catch(() => {
+        // Non-blocking for demo switcher list
+      });
+  }, [activeTenantId]);
 
   useEffect(() => {
     if (!token) return;
@@ -57,9 +93,15 @@ export function PortalPage() {
       });
       setDocuments((prev) => prev.map((d) => (d.id === docId ? res.document : d)));
       setLead(res.lead);
+      triggerWorkspaceRefresh();
       pushToast({
-        title: `${res.document.docTitle}: ${res.document.status}`,
-        description: res.document.aiVerificationNotes || undefined,
+        title:
+          res.document.status === 'AI Verified'
+            ? `AI Vision Verified: ${res.document.docTitle}`
+            : `${res.document.docTitle}: ${res.document.status}`,
+        description:
+          res.document.aiVerificationNotes ||
+          `Counselor ${counselor?.fullName || 'Nusrat'}'s CRM Drawer updated in real time!`,
         variant: res.document.status === 'Rejected' ? 'error' : 'success',
       });
     } catch (err) {
@@ -88,188 +130,223 @@ export function PortalPage() {
   const progressPct = Math.round((verifiedCount / totalCount) * 100);
 
   return (
-    <div className="min-h-screen bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100">
-      <header className="bg-white dark:bg-slate-900 border-b border-slate-200 dark:border-slate-800 px-4 sm:px-6 py-4">
-        <div className="max-w-3xl mx-auto flex items-center justify-between gap-4">
-          <div>
-            <div className="font-display text-base font-bold text-slate-900 dark:text-slate-100">
-              {tenant?.brandDisplayName || 'Apex Global Education'}
+    <WorkspaceShell>
+      <div className="flex-1 bg-slate-50 dark:bg-slate-950 py-6 px-4 sm:px-6">
+        <div className="max-w-3xl mx-auto space-y-6">
+          {/* Demo Switcher Banner */}
+          <div className="p-3.5 rounded-2xl bg-indigo-950 text-white flex flex-wrap items-center justify-between gap-3 text-xs shadow-sm">
+            <div className="flex items-center gap-2">
+              <ShieldCheck className="w-4 h-4 text-emerald-400 shrink-0" />
+              <span>
+                <strong>Magic-Link Preview Mode:</strong> Passwordless student view
+                {tenant ? ` • ${tenant.brandDisplayName}` : ''}
+              </span>
             </div>
-            <div className="text-xs text-slate-500 dark:text-slate-400">
-              Student Magic-Link Document Portal
+            <div className="flex flex-wrap items-center gap-2">
+              {tenantLeads.length > 0 && (
+                <select
+                  aria-label="Switch Student Magic Portal"
+                  value={lead?.magicPortalToken || token || ''}
+                  onChange={(e) => navigate(`/portal/${e.target.value}`)}
+                  className="px-2.5 py-1.5 rounded-lg bg-slate-900 border border-slate-700 text-xs font-semibold text-white max-w-[230px]"
+                >
+                  {lead &&
+                    !tenantLeads.some((l) => l.magicPortalToken === lead.magicPortalToken) && (
+                      <option value={lead.magicPortalToken}>
+                        Portal for: {lead.fullName} ({lead.targetCountry})
+                      </option>
+                    )}
+                  {tenantLeads.map((l) => (
+                    <option key={l.id} value={l.magicPortalToken}>
+                      Portal for: {l.fullName} ({l.targetCountry})
+                    </option>
+                  ))}
+                </select>
+              )}
+              {lead && (
+                <button
+                  type="button"
+                  onClick={() => navigate(`/leads/${lead.id}`)}
+                  className="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 font-bold text-white transition-colors whitespace-nowrap"
+                >
+                  View in CRM Drawer
+                </button>
+              )}
             </div>
           </div>
-          {lead && (
-            <Link
-              to={`/leads/${lead.id}`}
-              className="inline-flex items-center gap-1.5 text-xs font-semibold text-sky-900 dark:text-sky-400 hover:underline whitespace-nowrap"
+
+          {loading ? (
+            <div className="h-56 rounded-3xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 animate-pulse" />
+          ) : error || !lead ? (
+            <div
+              role="alert"
+              className="rounded-3xl border border-rose-200 dark:border-rose-900 bg-white dark:bg-slate-900 p-8 text-center space-y-3"
             >
-              <ArrowLeft className="w-3.5 h-3.5" />
-              <span>Counselor View</span>
-            </Link>
+              <h1 className="text-lg font-extrabold text-rose-700 dark:text-rose-400">
+                Portal Link Not Found
+              </h1>
+              <p className="text-sm text-slate-600 dark:text-slate-400">{error}</p>
+              <Link
+                to="/"
+                className="inline-block px-4 py-2 text-xs font-bold rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white"
+              >
+                Return Home
+              </Link>
+            </div>
+          ) : (
+            <>
+              {/* Mobile-First Student Welcome & Counselor Card */}
+              <section className="p-6 rounded-3xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-sm space-y-5">
+                <div className="flex flex-wrap items-start justify-between gap-4">
+                  <div>
+                    <span className="text-[11px] font-bold uppercase tracking-wider text-indigo-600 dark:text-indigo-400">
+                      CounselPilot Secure Upload Portal
+                    </span>
+                    <h1 className="text-xl sm:text-2xl font-extrabold mt-1 text-slate-900 dark:text-white">
+                      Welcome, {lead.fullName} 👋
+                    </h1>
+                    <p className="text-xs sm:text-sm text-slate-500 dark:text-slate-400 mt-0.5">
+                      {COUNTRY_FLAGS[lead.targetCountry]} {lead.targetCountry} •{' '}
+                      {DEGREE_DISPLAY[lead.degreeLevel] || lead.degreeLevel} • {lead.targetIntake} Intake
+                    </p>
+                  </div>
+
+                  {counselor && (
+                    <div className="flex items-center gap-3 p-3 rounded-2xl bg-slate-50 dark:bg-slate-800/80 border border-slate-200/80 dark:border-slate-700">
+                      <div className="w-10 h-10 rounded-full bg-indigo-600 text-white font-bold text-xs flex items-center justify-center shrink-0">
+                        {getInitials(counselor.fullName)}
+                      </div>
+                      <div className="text-xs">
+                        <p className="text-slate-400">Your Dedicated Counselor</p>
+                        <p className="font-bold text-slate-900 dark:text-white">{counselor.fullName}</p>
+                        <p className="text-[11px] text-emerald-600 dark:text-emerald-400 font-medium">
+                          ● Online on WhatsApp
+                        </p>
+                      </div>
+                    </div>
+                  )}
+                </div>
+
+                {/* Overall Document Completion Progress */}
+                <div className="space-y-1.5">
+                  <div className="flex items-center justify-between text-xs font-bold">
+                    <span className="text-slate-700 dark:text-slate-300">Application File Readiness</span>
+                    <span className="text-emerald-600 dark:text-emerald-400 font-mono tabular-nums">
+                      {verifiedCount} of {documents.length} Verified ({progressPct}%)
+                    </span>
+                  </div>
+                  <div className="w-full h-3 rounded-full bg-slate-100 dark:bg-slate-800 overflow-hidden">
+                    <div
+                      className="h-full bg-gradient-to-r from-indigo-600 to-emerald-500 transition-all duration-500"
+                      style={{ width: `${progressPct}%` }}
+                    />
+                  </div>
+                </div>
+              </section>
+
+              {/* Interactive Upload Dropzones */}
+              <section aria-label="Required Visa Documents" className="space-y-3">
+                {documents.map((doc) => {
+                  const isVerifying = uploadingId === doc.id;
+                  const isVerified = doc.status === 'AI Verified';
+                  const isRejected = doc.status === 'Rejected';
+
+                  return (
+                    <article
+                      key={doc.id}
+                      data-testid={`portal-doc-${doc.docCode}`}
+                      className={`p-5 rounded-2xl border transition-all ${
+                        isVerified
+                          ? 'bg-emerald-50/40 dark:bg-emerald-950/20 border-emerald-200 dark:border-emerald-800/70'
+                          : isRejected
+                            ? 'bg-rose-50/40 dark:bg-rose-950/20 border-rose-200 dark:border-rose-800/70'
+                            : 'bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-800'
+                      }`}
+                    >
+                      <div className="flex flex-wrap items-center justify-between gap-4">
+                        <div className="space-y-1 max-w-lg">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <h2 className="text-sm font-bold text-slate-900 dark:text-white">
+                              {doc.docTitle}
+                            </h2>
+                            <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-rose-500/10 text-rose-600 dark:text-rose-400">
+                              Required
+                            </span>
+                          </div>
+                          {doc.aiVerificationNotes ? (
+                            <p
+                              className={`text-xs font-medium flex items-start gap-1.5 ${
+                                isRejected
+                                  ? 'text-rose-700 dark:text-rose-300'
+                                  : 'text-emerald-700 dark:text-emerald-300'
+                              }`}
+                            >
+                              {isRejected ? (
+                                <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
+                              ) : (
+                                <CheckCircle2 className="w-4 h-4 shrink-0 mt-0.5" />
+                              )}
+                              <span>
+                                {doc.aiVerificationNotes}
+                                {doc.fileName ? ` (${doc.fileName})` : ''}
+                              </span>
+                            </p>
+                          ) : (
+                            <p className="text-xs text-slate-500 dark:text-slate-400">
+                              {doc.description || 'PDF, JPG, or PNG (Max 15MB) • Instant AI Vision check'}
+                            </p>
+                          )}
+                        </div>
+
+                        <div className="flex flex-wrap items-center gap-2 shrink-0">
+                          {isVerifying ? (
+                            <div className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-indigo-600 text-white text-xs font-bold">
+                              <RefreshCw className="w-4 h-4 animate-spin" />
+                              <span>AI Vision Scanning...</span>
+                            </div>
+                          ) : isVerified ? (
+                            <span className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-emerald-600 text-white text-xs font-bold">
+                              <ShieldCheck className="w-4 h-4" />
+                              <span>AI Verified</span>
+                            </span>
+                          ) : (
+                            <>
+                              <label className="cursor-pointer inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold shadow-sm transition-all">
+                                <Upload className="w-4 h-4" />
+                                <span>{isRejected ? 'Re-Upload & AI Verify' : 'Upload & AI Verify'}</span>
+                                <input
+                                  type="file"
+                                  accept=".pdf,image/*"
+                                  disabled={isVerifying}
+                                  className="sr-only"
+                                  onChange={(e) => handleFileInput(doc.id, e.target.files?.[0])}
+                                />
+                              </label>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  void submitDocument(
+                                    doc.id,
+                                    `${lead.fullName.split(' ')[0].toLowerCase()}_${doc.docCode.toLowerCase()}_verified.pdf`,
+                                    'application/pdf',
+                                  )
+                                }
+                                className="px-3 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700 text-xs font-bold text-slate-700 dark:text-slate-200 transition-colors"
+                              >
+                                Simulate Clear Scan
+                              </button>
+                            </>
+                          )}
+                        </div>
+                      </div>
+                    </article>
+                  );
+                })}
+              </section>
+            </>
           )}
         </div>
-      </header>
-
-      <main className="max-w-3xl mx-auto px-4 sm:px-6 py-6 sm:py-8 space-y-6">
-        {loading ? (
-          <div className="h-48 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 animate-pulse" />
-        ) : error || !lead ? (
-          <div
-            role="alert"
-            className="rounded-xl border border-red-200 dark:border-red-900 bg-white dark:bg-slate-900 p-6 text-center space-y-3"
-          >
-            <h1 className="font-display text-lg font-bold text-red-700 dark:text-red-400">
-              Portal Link Not Found
-            </h1>
-            <p className="text-sm text-slate-600 dark:text-slate-400">{error}</p>
-            <Link
-              to="/"
-              className="inline-block px-4 py-2 text-xs font-semibold rounded-lg bg-sky-900 text-white"
-            >
-              Return Home
-            </Link>
-          </div>
-        ) : (
-          <>
-            {/* Student & Counselor Summary Card */}
-            <section className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 sm:p-6 space-y-5">
-              <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-4">
-                <div>
-                  <h1 className="font-display text-xl font-bold text-slate-900 dark:text-slate-100">
-                    Welcome, {lead.fullName}
-                  </h1>
-                  <p className="text-xs text-slate-600 dark:text-slate-400 mt-1">
-                    {lead.targetCountry} · {lead.degreeLevel} · Intake {lead.targetIntake} · Budget $
-                    {lead.annualBudgetUsd.toLocaleString()} USD
-                  </p>
-                </div>
-
-                {counselor && (
-                  <div className="flex items-center gap-3 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 px-3.5 py-2.5 shrink-0">
-                    <img
-                      src={counselor.avatarUrl}
-                      alt={counselor.fullName}
-                      referrerPolicy="no-referrer"
-                      className="w-9 h-9 rounded-full object-cover border border-slate-200 dark:border-slate-700"
-                    />
-                    <div>
-                      <div className="text-xs font-semibold text-slate-900 dark:text-slate-100">
-                        {counselor.fullName}
-                      </div>
-                      <div className="text-[11px] text-slate-500 dark:text-slate-400">
-                        Assigned Counselor
-                      </div>
-                    </div>
-                  </div>
-                )}
-              </div>
-
-              <div className="space-y-2">
-                <div className="flex items-center justify-between text-xs">
-                  <span className="font-semibold text-slate-700 dark:text-slate-300 inline-flex items-center gap-1.5">
-                    <ShieldCheck className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
-                    AI Document Verification Progress
-                  </span>
-                  <span className="font-mono font-semibold tabular-nums text-slate-900 dark:text-slate-100">
-                    {verifiedCount} of {documents.length} Verified ({progressPct}%)
-                  </span>
-                </div>
-                <div className="h-2.5 w-full rounded-full bg-slate-100 dark:bg-slate-800 overflow-hidden">
-                  <div
-                    className="h-full rounded-full bg-emerald-600 transition-all duration-300"
-                    style={{ width: `${progressPct}%` }}
-                  />
-                </div>
-              </div>
-            </section>
-
-            {/* Document Checklist Dropzones */}
-            <section aria-label="Required Visa Documents" className="space-y-3">
-              {documents.map((doc) => {
-                const isUploading = uploadingId === doc.id;
-                return (
-                  <article
-                    key={doc.id}
-                    data-testid={`portal-doc-${doc.docCode}`}
-                    className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 space-y-3"
-                  >
-                    <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-2">
-                      <div>
-                        <h2 className="font-display text-sm font-bold text-slate-900 dark:text-slate-100">
-                          {doc.docTitle}
-                        </h2>
-                        <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">{doc.description}</p>
-                      </div>
-                      <span
-                        className={`inline-flex items-center gap-1 px-2.5 py-1 rounded text-xs font-semibold whitespace-nowrap shrink-0 self-start ${
-                          doc.status === 'AI Verified'
-                            ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-300'
-                            : doc.status === 'Rejected'
-                              ? 'bg-red-100 text-red-800 dark:bg-red-950 dark:text-red-300'
-                              : doc.status === 'Uploaded'
-                                ? 'bg-amber-100 text-amber-800 dark:bg-amber-950 dark:text-amber-300'
-                                : 'bg-slate-100 text-slate-700 dark:bg-slate-800 dark:text-slate-300'
-                        }`}
-                      >
-                        {doc.status === 'AI Verified' ? (
-                          <FileCheck2 className="w-3.5 h-3.5" />
-                        ) : doc.status === 'Rejected' ? (
-                          <AlertTriangle className="w-3.5 h-3.5" />
-                        ) : (
-                          <Clock className="w-3.5 h-3.5" />
-                        )}
-                        <span>{doc.status}</span>
-                      </span>
-                    </div>
-
-                    {doc.aiVerificationNotes && (
-                      <div className="rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 px-3.5 py-2.5 text-xs text-slate-700 dark:text-slate-300">
-                        <strong className="text-slate-900 dark:text-slate-100">AI Verification Note:</strong>{' '}
-                        {doc.aiVerificationNotes}
-                        {doc.fileName && (
-                          <span className="block font-mono text-[11px] text-slate-500 mt-1">
-                            Uploaded file: {doc.fileName}
-                          </span>
-                        )}
-                      </div>
-                    )}
-
-                    <div className="pt-1 flex flex-wrap items-center gap-2.5">
-                      <label className="inline-flex items-center gap-2 px-3.5 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 hover:bg-slate-100 dark:hover:bg-slate-800 text-xs font-semibold cursor-pointer transition-colors">
-                        <Upload className="w-3.5 h-3.5" />
-                        <span>{isUploading ? 'Verifying with AI...' : 'Choose PDF / Image File'}</span>
-                        <input
-                          type="file"
-                          accept=".pdf,image/*"
-                          disabled={isUploading}
-                          onChange={(e) => handleFileInput(doc.id, e.target.files?.[0])}
-                          className="sr-only"
-                        />
-                      </label>
-
-                      <button
-                        type="button"
-                        disabled={isUploading}
-                        onClick={() =>
-                          void submitDocument(
-                            doc.id,
-                            `${lead.fullName.split(' ')[0].toLowerCase()}_${doc.docCode.toLowerCase()}_verified.pdf`,
-                            'application/pdf',
-                          )
-                        }
-                        className="px-3 py-2 rounded-lg bg-sky-900 hover:bg-sky-800 disabled:opacity-50 text-white text-xs font-semibold transition-colors"
-                      >
-                        Simulate Clear Scan Upload
-                      </button>
-                    </div>
-                  </article>
-                );
-              })}
-            </section>
-          </>
-        )}
-      </main>
-    </div>
+      </div>
+    </WorkspaceShell>
   );
 }

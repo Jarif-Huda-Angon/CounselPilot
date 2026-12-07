@@ -203,6 +203,7 @@ export async function generateHandoffBrief(lead: Pick<
         parsed.recommendedUniversities && parsed.recommendedUniversities.length > 0
           ? parsed.recommendedUniversities.slice(0, 3)
           : fallback.recommendedUniversities,
+      recommendedUniversityDetails: fallback.recommendedUniversityDetails,
       generatedAt: new Date().toISOString(),
       mode: 'gemini',
     };

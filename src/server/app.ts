@@ -50,13 +50,16 @@ export function createApiApp(): Express {
     const targetCountry: TargetCountry = VALID_COUNTRIES.includes(body.targetCountry)
       ? body.targetCountry
       : 'UK';
-    const degreeLevel: DegreeLevel = VALID_DEGREES.includes(body.degreeLevel)
-      ? body.degreeLevel
+    const degreeRaw = body.degreeLevel === "Bachelor's" ? 'Bachelors' : body.degreeLevel === "Master's" ? 'Masters' : body.degreeLevel;
+    const degreeLevel: DegreeLevel = VALID_DEGREES.includes(degreeRaw)
+      ? degreeRaw
       : 'Bachelors';
     const source: LeadSource = VALID_SOURCES.includes(body.source) ? body.source : 'Website Form';
     const annualBudgetUsd = Math.max(0, Number(body.annualBudgetUsd) || 0);
+    const tenantId = typeof body.tenantId === 'string' ? body.tenantId : undefined;
 
     const result = store.ingestLead({
+      tenantId,
       leadId: typeof body.leadId === 'string' ? body.leadId : undefined,
       fullName,
       whatsappNumber,
@@ -126,7 +129,9 @@ export function createApiApp(): Express {
             ? 'Malaysia'
             : slots.targetCountry || slots.secondaryCountry || 'Malaysia';
 
+        const tenantId = typeof body.tenantId === 'string' ? body.tenantId : undefined;
         const ingested = store.ingestLead({
+          tenantId,
           leadId: existingLeadId,
           fullName: displayName,
           whatsappNumber: displayPhone,
@@ -161,20 +166,30 @@ export function createApiApp(): Express {
     }
   });
 
+  // 2b. Tenants directory
+  app.get('/api/v1/tenants', (_req, res) => {
+    res.json({ tenants: store.getTenants() });
+  });
+
   // 3. Executive Dashboard Metrics
-  app.get('/api/v1/dashboard', (_req, res) => {
+  app.get('/api/v1/dashboard', (req, res) => {
+    const tenantId = typeof req.query.tenantId === 'string' ? req.query.tenantId : undefined;
     res.json({
-      tenant: store.getTenant(),
-      metrics: store.getDashboardMetrics(),
+      tenant: store.getTenant(tenantId),
+      tenants: store.getTenants(),
+      metrics: store.getDashboardMetrics(tenantId),
+      syncLogs: store.getSheetSyncLogs(tenantId),
     });
   });
 
   // 4. Leads List & Counselors
-  app.get('/api/v1/leads', (_req, res) => {
+  app.get('/api/v1/leads', (req, res) => {
+    const tenantId = typeof req.query.tenantId === 'string' ? req.query.tenantId : undefined;
     res.json({
-      tenant: store.getTenant(),
-      leads: store.listLeads(),
-      counselors: store.getCounselors(),
+      tenant: store.getTenant(tenantId),
+      tenants: store.getTenants(),
+      leads: store.listLeads(tenantId),
+      counselors: store.getCounselors(tenantId),
     });
   });
 
@@ -329,26 +344,52 @@ export function createApiApp(): Express {
     });
   });
 
-  // 10. Settings & Two-Way Google Sheets Bridge
-  app.get('/api/v1/settings', (_req, res) => {
+  // 9b. Counselor Manual Verify Document
+  app.post('/api/v1/leads/:id/documents/:docId/verify', (req, res) => {
+    const result = store.verifyDocumentByCounselor(req.params.id, req.params.docId);
+    if (!result) {
+      res.status(404).json({ error: 'Lead or document not found.' });
+      return;
+    }
     res.json({
-      settings: store.getSettings(),
-      syncLogs: store.getSheetSyncLogs(),
-      sheetRows: store.getSheetRows(),
+      document: result.document,
+      lead: result.lead,
+      detail: store.getLeadDetail(result.lead.id),
+    });
+  });
+
+  // 10. Settings & Two-Way Google Sheets Bridge
+  app.get('/api/v1/settings', (req, res) => {
+    const tenantId = typeof req.query.tenantId === 'string' ? req.query.tenantId : undefined;
+    res.json({
+      tenant: store.getTenant(tenantId),
+      settings: store.getSettings(tenantId),
+      syncLogs: store.getSheetSyncLogs(tenantId),
+      sheetRows: store.getSheetRows(tenantId),
     });
   });
 
   app.patch('/api/v1/settings', (req, res) => {
-    const updated = store.updateSettings(req.body ?? {});
-    res.json({ settings: updated });
+    const tenantId = typeof req.query.tenantId === 'string' ? req.query.tenantId : undefined;
+    const updated = store.updateSettings(req.body ?? {}, tenantId);
+    res.json({
+      tenant: store.getTenant(updated.tenantId),
+      settings: updated,
+    });
   });
 
   app.post('/api/v1/integrations/sheets/sync', (req, res) => {
+    const tenantId =
+      typeof req.query.tenantId === 'string'
+        ? req.query.tenantId
+        : typeof req.body?.tenantId === 'string'
+          ? req.body.tenantId
+          : undefined;
     const editedRows = Array.isArray(req.body?.editedRows) ? req.body.editedRows : undefined;
-    const result = store.syncSheetsBidirectional(editedRows);
+    const result = store.syncSheetsBidirectional(editedRows, tenantId);
     res.json({
       ...result,
-      syncLogs: store.getSheetSyncLogs(),
+      syncLogs: store.getSheetSyncLogs(tenantId),
     });
   });
 

@@ -1,239 +1,245 @@
-import React, { useState } from 'react';
-import { Link } from 'react-router-dom';
-import { MessageSquare, Send, X, ArrowUpRight, CheckCircle2 } from 'lucide-react';
+import { useEffect, useRef, useState } from 'react';
+import { Bot, RefreshCw, Send, X } from 'lucide-react';
+import { useNavigate } from 'react-router-dom';
+import { useTenant } from '../context/TenantContext.tsx';
 import { sendAssistantChat } from '../lib/api.ts';
-import { useToast } from './Toast.tsx';
 import type { ExtractedChatSlots, Lead } from '../shared/types.ts';
+import { useToast } from './Toast.tsx';
 
-interface ChatTurn {
+interface ChatMessageItem {
   id: string;
-  role: 'student' | 'assistant';
+  role: 'ai' | 'user';
   text: string;
+  slots?: Record<string, string | number>;
 }
 
 export function ChatWidget() {
+  const { activeTenantId, activeTenant, triggerWorkspaceRefresh } = useTenant();
   const { pushToast } = useToast();
-  const [open, setOpen] = useState(false);
-  const [input, setInput] = useState('');
-  const [sending, setSending] = useState(false);
-  const [slots, setSlots] = useState<ExtractedChatSlots>({});
-  const [syncedLead, setSyncedLead] = useState<Lead | null>(null);
-  const [turns, setTurns] = useState<ChatTurn[]>([
+  const navigate = useNavigate();
+
+  const [chatOpen, setChatOpen] = useState(false);
+  const [chatInput, setChatInput] = useState('');
+  const [chatLoading, setChatLoading] = useState(false);
+  const [chatLeadId, setChatLeadId] = useState<string | undefined>(undefined);
+  const [extractedSlots, setExtractedSlots] = useState<ExtractedChatSlots>({});
+  const [messages, setMessages] = useState<ChatMessageItem[]>([
     {
-      id: 'welcome',
-      role: 'assistant',
-      text: 'Hello! Share your GPA, target countries, and annual budget in USD. I will extract your profile and match universities in seconds.',
+      id: 'w_init',
+      role: 'ai',
+      text: `Hi there! 👋 I'm the ${activeTenant.brandDisplayName} AI Admissions Advisor. Tell me your GPA, target country (UK, Malaysia, Australia, Canada, USA), and annual budget in USD — I'll check your scholarship eligibility instantly!`,
     },
   ]);
 
-  const sendMessage = async (textToSend: string) => {
-    const trimmed = textToSend.trim();
-    if (!trimmed || sending) return;
+  const chatEndRef = useRef<HTMLDivElement | null>(null);
+  useEffect(() => {
+    chatEndRef.current?.scrollIntoView({ behavior: 'smooth' });
+  }, [messages]);
 
-    const studentTurn: ChatTurn = {
-      id: `s_${Date.now()}`,
-      role: 'student',
-      text: trimmed,
-    };
-    const nextHistory = [...turns, studentTurn];
-    setTurns(nextHistory);
-    setInput('');
-    setSending(true);
+  const handleSend = async (customText?: string) => {
+    const text = (customText ?? chatInput).trim();
+    if (!text || chatLoading) return;
+
+    setChatInput('');
+    setChatLoading(true);
+    setMessages((prev) => [...prev, { id: `wu_${Date.now()}`, role: 'user', text }]);
 
     try {
-      const params = new URLSearchParams(window.location.search);
+      const history = messages.map((m) => ({
+        role: m.role === 'user' ? ('student' as const) : ('assistant' as const),
+        text: m.text,
+      }));
       const res = await sendAssistantChat({
-        message: trimmed,
-        history: nextHistory.map((t) => ({ role: t.role, text: t.text })),
-        currentSlots: slots,
-        leadId: syncedLead?.id,
-        utmSource: params.get('utm_source') || 'website_chat',
-        utmCampaign: params.get('utm_campaign') || 'ai_admissions_assistant',
+        tenantId: activeTenantId,
+        message: text,
+        history,
+        currentSlots: extractedSlots,
+        leadId: chatLeadId,
+        utmSource: 'floating_ai_assistant',
+        utmCampaign: 'conversational_slot_capture',
       });
 
-      setSlots(res.slots);
-      setTurns((prev) => [
-        ...prev,
-        {
-          id: `a_${Date.now()}`,
-          role: 'assistant',
-          text: res.reply,
-        },
-      ]);
+      const mergedSlots: ExtractedChatSlots = { ...extractedSlots, ...res.slots };
+      setExtractedSlots(mergedSlots);
 
-      if (res.lead) {
-        setSyncedLead(res.lead);
+      let syncedLead: Lead | null = res.lead;
+      if (syncedLead) {
+        setChatLeadId(syncedLead.id);
+        triggerWorkspaceRefresh();
         pushToast({
-          title: res.syncMessage || 'Lead synced to CounselPilot Kanban & Google Sheets in 1.2s.',
-          description: `${res.lead.fullName} · ${res.lead.targetCountry} · Score ${res.lead.aiScore}/100 (${res.lead.temperature})`,
+          title: res.syncMessage || `Lead synced to CounselPilot Kanban & Google Sheets in 1.2s.`,
+          description: `${syncedLead.fullName} • Score ${syncedLead.aiScore}/100 (${syncedLead.temperature})`,
+          variant: 'success',
+          actionLabel: 'Open Kanban',
+          onAction: () => navigate(`/leads/${syncedLead!.id}`),
         });
       }
-    } catch (err) {
-      setTurns((prev) => [
+
+      const pillBadges: Record<string, string | number> = {};
+      if (mergedSlots.targetCountry) pillBadges.Country = mergedSlots.targetCountry;
+      if (mergedSlots.lastGpa) pillBadges.GPA = mergedSlots.lastGpa;
+      if (mergedSlots.annualBudgetUsd) pillBadges.Budget = `$${mergedSlots.annualBudgetUsd.toLocaleString()}`;
+      if (syncedLead) pillBadges['AI Score'] = `${syncedLead.scoreBreakdown.total}/100 (${syncedLead.temperature})`;
+
+      setMessages((prev) => [
         ...prev,
         {
-          id: `e_${Date.now()}`,
-          role: 'assistant',
-          text: err instanceof Error ? err.message : 'Unable to process message right now. Please try again.',
+          id: `wai_${Date.now()}`,
+          role: 'ai',
+          text: res.reply,
+          slots: Object.keys(pillBadges).length > 0 ? pillBadges : undefined,
         },
       ]);
+    } catch (err) {
+      pushToast({
+        title: 'Assistant error',
+        description: err instanceof Error ? err.message : 'Could not reach admissions assistant.',
+        variant: 'error',
+      });
     } finally {
-      setSending(false);
+      setChatLoading(false);
     }
   };
 
-  const handleSubmit = (e: React.FormEvent) => {
-    e.preventDefault();
-    void sendMessage(input);
-  };
-
-  const slotItems: Array<{ label: string; value: string }> = [
-    ...(slots.targetCountry
-      ? [
-          {
-            label: 'Country',
-            value: slots.secondaryCountry ? `${slots.targetCountry} / ${slots.secondaryCountry}` : slots.targetCountry,
-          },
-        ]
-      : []),
-    ...(slots.lastGpa ? [{ label: 'Academics', value: slots.lastGpa }] : []),
-    ...(slots.annualBudgetUsd ? [{ label: 'Budget', value: `$${slots.annualBudgetUsd.toLocaleString()} USD` }] : []),
-    ...(slots.degreeLevel ? [{ label: 'Degree', value: slots.degreeLevel }] : []),
-    ...(slots.englishTestStatus ? [{ label: 'English', value: slots.englishTestStatus }] : []),
-    ...(slots.fullName ? [{ label: 'Name', value: slots.fullName }] : []),
-  ];
-
   return (
-    <div className="fixed bottom-4 right-4 z-40">
-      {!open ? (
-        <button
-          type="button"
-          onClick={() => setOpen(true)}
-          aria-label="Open AI Admissions Assistant"
-          className="inline-flex items-center gap-2.5 rounded-full bg-slate-900 dark:bg-sky-700 text-white px-5 py-3 text-sm font-semibold shadow-lg hover:bg-slate-800 dark:hover:bg-sky-600 transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-600 whitespace-nowrap"
-        >
-          <MessageSquare className="w-4 h-4 shrink-0" />
-          <span>AI Admissions Assistant</span>
-        </button>
-      ) : (
-        <section
-          aria-label="AI Admissions Assistant"
-          className="w-[calc(100vw-2rem)] sm:w-[390px] rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 shadow-2xl flex flex-col overflow-hidden"
-        >
-          <div className="flex items-center justify-between gap-3 px-4 py-3 bg-slate-900 text-white">
-            <div className="min-w-0">
-              <h2 className="text-sm font-semibold truncate">AI Admissions Assistant</h2>
-              <p className="text-xs text-slate-300 truncate">Apex Global Education · Instant Evaluation</p>
+    <div
+      className={`fixed bottom-4 right-4 z-40 max-w-[calc(100vw-2rem)] ${
+        chatOpen ? 'w-[360px] sm:w-[400px]' : 'w-auto'
+      }`}
+    >
+      {chatOpen ? (
+        <div className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-2xl overflow-hidden flex flex-col max-h-[540px]">
+          {/* Widget Header */}
+          <div className="px-4 py-3 bg-gradient-to-r from-slate-900 via-indigo-950 to-slate-900 text-white flex items-center justify-between">
+            <div className="flex items-center gap-2.5">
+              <div className="w-8 h-8 rounded-xl bg-emerald-500/20 border border-emerald-400/40 flex items-center justify-center text-emerald-300">
+                <Bot className="w-4 h-4" />
+              </div>
+              <div>
+                <div className="flex items-center gap-1.5">
+                  <span className="text-xs font-bold">AI Admissions Assistant</span>
+                  <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse" />
+                </div>
+                <p className="text-[10px] text-slate-300">
+                  Live Slot Extraction &rarr; Counselor Kanban
+                </p>
+              </div>
             </div>
             <button
               type="button"
-              onClick={() => setOpen(false)}
-              aria-label="Close AI Admissions Assistant"
-              className="p-1.5 rounded-md text-slate-300 hover:text-white hover:bg-slate-800 transition-colors"
+              onClick={() => setChatOpen(false)}
+              className="p-1 rounded-lg hover:bg-white/10 text-slate-300"
+              aria-label="Minimize AI Chat"
             >
               <X className="w-4 h-4" />
             </button>
           </div>
 
-          {slotItems.length > 0 && (
-            <div
-              data-testid="extracted-slots"
-              className="px-4 py-2.5 bg-slate-50 dark:bg-slate-950 border-b border-slate-200 dark:border-slate-800"
-            >
-              <div className="text-[11px] font-semibold text-slate-500 dark:text-slate-400 mb-1">
-                Extracted Profile Slots
-              </div>
-              <div className="flex flex-wrap gap-x-3 gap-y-1 text-xs text-slate-700 dark:text-slate-300">
-                {slotItems.map((item) => (
-                  <span key={item.label} className="tabular-nums">
-                    <span className="text-slate-500 dark:text-slate-400">{item.label}:</span>{' '}
-                    <span className="font-semibold text-slate-900 dark:text-slate-100">{item.value}</span>
-                  </span>
-                ))}
-              </div>
-            </div>
-          )}
-
-          <div className="flex-1 max-h-72 min-h-[220px] overflow-y-auto p-4 space-y-3 bg-white dark:bg-slate-900">
-            {turns.map((turn) => (
-              <div
-                key={turn.id}
-                className={`flex ${turn.role === 'student' ? 'justify-end' : 'justify-start'}`}
-              >
-                <div
-                  className={`max-w-[85%] rounded-lg px-3.5 py-2.5 text-sm leading-relaxed ${
-                    turn.role === 'student'
-                      ? 'bg-sky-900 text-white'
-                      : 'bg-slate-100 dark:bg-slate-800 text-slate-900 dark:text-slate-100'
-                  }`}
-                >
-                  {turn.text}
-                </div>
-              </div>
-            ))}
-            {sending && (
-              <div className="flex justify-start">
-                <div className="rounded-lg px-3.5 py-2 text-xs text-slate-500 bg-slate-100 dark:bg-slate-800">
-                  Qualifying profile and checking partner floors...
-                </div>
-              </div>
-            )}
+          {/* Real-Time Slot Extraction Bar */}
+          <div className="px-3 py-2 bg-indigo-50/90 dark:bg-indigo-950/50 border-b border-indigo-100 dark:border-indigo-900/60 flex flex-wrap items-center gap-1.5 text-[10px]">
+            <span className="font-bold text-indigo-700 dark:text-indigo-300 uppercase tracking-wider">
+              Extracted Slots:
+            </span>
+            <span className="px-1.5 py-0.5 rounded bg-white dark:bg-slate-800 border border-indigo-200/70 dark:border-indigo-800 font-semibold">
+              {extractedSlots.targetCountry || 'Country: ?'}
+            </span>
+            <span className="px-1.5 py-0.5 rounded bg-white dark:bg-slate-800 border border-indigo-200/70 dark:border-indigo-800 font-semibold">
+              {extractedSlots.lastGpa || 'GPA: ?'}
+            </span>
+            <span className="px-1.5 py-0.5 rounded bg-white dark:bg-slate-800 border border-indigo-200/70 dark:border-indigo-800 font-semibold">
+              {extractedSlots.annualBudgetUsd
+                ? `$${extractedSlots.annualBudgetUsd.toLocaleString()}`
+                : 'Budget: ?'}
+            </span>
           </div>
 
-          {syncedLead && (
-            <div className="px-4 py-2 bg-emerald-50 dark:bg-emerald-950/50 border-t border-emerald-200 dark:border-emerald-900 flex items-center justify-between gap-2 text-xs">
-              <span className="inline-flex items-center gap-1.5 text-emerald-800 dark:text-emerald-300 font-medium truncate">
-                <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
-                Kanban Score: <strong className="tabular-nums">{syncedLead.aiScore}/100</strong> ({syncedLead.temperature})
-              </span>
-              <Link
-                to={`/leads/${syncedLead.id}`}
-                className="inline-flex items-center gap-1 font-semibold text-sky-900 dark:text-sky-400 hover:underline whitespace-nowrap shrink-0"
+          {/* Chat Thread */}
+          <div className="p-3.5 space-y-3 overflow-y-auto flex-1 min-h-[220px] max-h-[300px] bg-slate-50/50 dark:bg-slate-950/50">
+            {messages.map((m) => (
+              <div
+                key={m.id}
+                className={`flex flex-col ${m.role === 'user' ? 'items-end' : 'items-start'}`}
               >
-                Open Card <ArrowUpRight className="w-3.5 h-3.5" />
-              </Link>
-            </div>
-          )}
+                <div
+                  className={`max-w-[86%] px-3.5 py-2.5 rounded-2xl text-xs leading-relaxed ${
+                    m.role === 'user'
+                      ? 'bg-indigo-600 text-white rounded-br-sm'
+                      : 'bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-800 dark:text-slate-100 rounded-bl-sm shadow-sm'
+                  }`}
+                >
+                  {m.text}
+                </div>
+                {m.slots && (
+                  <div className="mt-1 flex flex-wrap gap-1">
+                    {Object.entries(m.slots).map(([k, v]) => (
+                      <span
+                        key={k}
+                        className="px-1.5 py-0.5 rounded bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 text-[10px] font-semibold"
+                      >
+                        {k}: {v}
+                      </span>
+                    ))}
+                  </div>
+                )}
+              </div>
+            ))}
+            {chatLoading && (
+              <div className="text-xs text-slate-400 flex items-center gap-1.5">
+                <RefreshCw className="w-3.5 h-3.5 animate-spin text-indigo-500" />
+                <span>Extracting slots &amp; syncing to Kanban...</span>
+              </div>
+            )}
+            <div ref={chatEndRef} />
+          </div>
 
-          {turns.length === 1 && (
-            <div className="px-4 py-2 border-t border-slate-100 dark:border-slate-800 bg-slate-50 dark:bg-slate-950">
-              <button
-                type="button"
-                onClick={() =>
-                  void sendMessage('Hi, HSC GPA 4.3, want Malaysia or UK under $10,000 USD budget')
-                }
-                className="text-left text-xs text-sky-900 dark:text-sky-400 hover:underline font-medium"
-              >
-                Try sample: &ldquo;Hi, HSC GPA 4.3, want Malaysia or UK under $10,000 USD budget&rdquo;
-              </button>
-            </div>
-          )}
+          {/* Quick Demo Prompt Chip */}
+          <div className="px-3 pt-2 pb-1 bg-white dark:bg-slate-900 border-t border-slate-100 dark:border-slate-800">
+            <button
+              type="button"
+              onClick={() =>
+                handleSend('Hi, HSC GPA 4.3, want Malaysia or UK under $10,000 USD budget')
+              }
+              className="w-full text-left px-2.5 py-1.5 rounded-lg bg-amber-50 hover:bg-amber-100 dark:bg-amber-950/40 dark:hover:bg-amber-900/50 border border-amber-200/80 dark:border-amber-800/70 text-[11px] text-amber-800 dark:text-amber-200 font-medium truncate transition-colors"
+            >
+              ✨ Try: &ldquo;Hi, HSC GPA 4.3, want Malaysia or UK under $10,000 USD budget&rdquo;
+            </button>
+          </div>
 
+          {/* Message Input */}
           <form
-            onSubmit={handleSubmit}
-            className="flex items-center gap-2 p-3 border-t border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900"
+            onSubmit={(e) => {
+              e.preventDefault();
+              handleSend();
+            }}
+            className="p-2.5 bg-white dark:bg-slate-900 flex items-center gap-2"
           >
-            <label htmlFor="ai-assistant-input" className="sr-only">
-              Type your study abroad question
-            </label>
             <input
-              id="ai-assistant-input"
               type="text"
-              value={input}
-              onChange={(e) => setInput(e.target.value)}
-              placeholder="e.g. HSC GPA 4.3, Malaysia under $10k..."
-              className="flex-1 min-w-0 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 py-2 text-sm text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-sky-700"
+              value={chatInput}
+              onChange={(e) => setChatInput(e.target.value)}
+              placeholder="Type GPA, country, budget..."
+              aria-label="Message AI Admissions Assistant"
+              className="flex-1 px-3 py-2 rounded-xl bg-slate-100 dark:bg-slate-800 text-xs focus:outline-none focus:ring-2 focus:ring-indigo-500"
             />
             <button
               type="submit"
-              disabled={sending || !input.trim()}
-              aria-label="Send message to AI Admissions Assistant"
-              className="inline-flex items-center justify-center rounded-lg bg-sky-900 hover:bg-sky-800 disabled:opacity-50 text-white p-2.5 transition-colors shrink-0"
+              disabled={chatLoading}
+              className="p-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white disabled:opacity-50"
+              aria-label="Send Message"
             >
               <Send className="w-4 h-4" />
             </button>
           </form>
-        </section>
+        </div>
+      ) : (
+        <button
+          type="button"
+          onClick={() => setChatOpen(true)}
+          className="ml-auto flex items-center gap-2.5 px-4 py-3 rounded-full bg-gradient-to-r from-indigo-600 to-emerald-600 text-white font-bold text-xs shadow-xl hover:scale-105 transition-transform"
+        >
+          <Bot className="w-4 h-4" />
+          <span>AI Admissions Assistant</span>
+        </button>
       )}
     </div>
   );

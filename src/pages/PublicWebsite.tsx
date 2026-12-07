@@ -1,732 +1,576 @@
 import React, { useState } from 'react';
-import { Link } from 'react-router-dom';
-import { ArrowRight, CheckCircle2, Globe2, GraduationCap, ShieldCheck, ExternalLink } from 'lucide-react';
+import { Link, useNavigate } from 'react-router-dom';
+import {
+  ArrowRight,
+  Award,
+  CheckCircle2,
+  ChevronLeft,
+  ChevronRight,
+  Kanban,
+  Sparkles,
+} from 'lucide-react';
 import { ChatWidget } from '../components/ChatWidget.tsx';
 import { useToast } from '../components/Toast.tsx';
+import { WorkspaceShell } from '../components/WorkspaceShell.tsx';
+import { useTenant } from '../context/TenantContext.tsx';
 import { ingestLead } from '../lib/api.ts';
+import { COUNTRY_BUDGET_FLOOR_USD, getRecommendedUniversityDetails } from '../shared/scoring.ts';
 import type { DegreeLevel, Lead, TargetCountry } from '../shared/types.ts';
 
-const COUNTRIES: Array<{
-  country: TargetCountry;
-  tuitionFloor: string;
-  visaTimeline: string;
-  topIntakes: string;
-  popularPrograms: string;
-}> = [
-  {
-    country: 'UK',
-    tuitionFloor: '$14,000 USD / yr',
-    visaTimeline: '3–4 weeks priority CAS',
-    topIntakes: 'Jan · Sep',
-    popularPrograms: 'MSc Data Science, FinTech, BSc Computing',
-  },
-  {
-    country: 'Malaysia',
-    tuitionFloor: '$4,500 USD / yr',
-    visaTimeline: '4–6 weeks EMGS eVAL',
-    topIntakes: 'Jan · Feb · May · Sep',
-    popularPrograms: 'BSc Software Engineering, BBA, Dual-UK Awards',
-  },
-  {
-    country: 'Australia',
-    tuitionFloor: '$18,000 USD / yr',
-    visaTimeline: '5–7 weeks Subclass 500',
-    topIntakes: 'Feb · Jul',
-    popularPrograms: 'Master of Business Analytics, Engineering',
-  },
-  {
-    country: 'Canada',
-    tuitionFloor: '$15,000 USD / yr',
-    visaTimeline: '6–9 weeks SDS / Regular',
-    topIntakes: 'Jan · Sep',
-    popularPrograms: 'BSc Co-op CS, MEng Electrical, Supply Chain',
-  },
-  {
-    country: 'USA',
-    tuitionFloor: '$19,000 USD / yr',
-    visaTimeline: 'F-1 I-20 + Embassy Interview',
-    topIntakes: 'Jan · Aug',
-    popularPrograms: 'STEM MBA, MS Computer Science, Civil Eng',
-  },
+const COUNTRY_FLAGS: Record<TargetCountry, string> = {
+  UK: '🇬🇧',
+  Malaysia: '🇲🇾',
+  Australia: '🇦🇺',
+  Canada: '🇨🇦',
+  USA: '🇺🇸',
+};
+
+const DEGREE_OPTIONS: Array<{ value: DegreeLevel; label: string }> = [
+  { value: 'Foundation', label: 'Foundation' },
+  { value: 'Bachelors', label: "Bachelor's" },
+  { value: 'Masters', label: "Master's" },
+  { value: 'PhD', label: 'PhD' },
 ];
 
 export function PublicWebsite() {
+  const { activeTenantId, activeTenant, triggerWorkspaceRefresh } = useTenant();
   const { pushToast } = useToast();
-  const [step, setStep] = useState<1 | 2 | 3>(1);
-  const [submitting, setSubmitting] = useState(false);
-  const [errorMsg, setErrorMsg] = useState<string | null>(null);
-  const [submittedResult, setSubmittedResult] = useState<{
-    lead: Lead;
-    syncMessage: string;
-  } | null>(null);
+  const navigate = useNavigate();
 
-  const [fullName, setFullName] = useState('');
-  const [whatsappNumber, setWhatsappNumber] = useState('');
+  const [step, setStep] = useState<1 | 2 | 3>(1);
   const [targetCountry, setTargetCountry] = useState<TargetCountry>('UK');
   const [degreeLevel, setDegreeLevel] = useState<DegreeLevel>('Masters');
-  const [lastGpa, setLastGpa] = useState('');
-  const [englishTestStatus, setEnglishTestStatus] = useState('IELTS 6.5');
-  const [annualBudgetUsd, setAnnualBudgetUsd] = useState('16000');
-  const [targetIntake, setTargetIntake] = useState('Jan 2027');
+  const [targetIntake, setTargetIntake] = useState<string>('May 2027');
+  const [lastGpa, setLastGpa] = useState<string>('CGPA 3.65 / 4.00');
+  const [englishTestStatus, setEnglishTestStatus] = useState<string>('IELTS 6.5');
+  const [annualBudgetUsd, setAnnualBudgetUsd] = useState<number>(16500);
+  const [fullName, setFullName] = useState<string>('');
+  const [whatsappNumber, setWhatsappNumber] = useState<string>('');
+  const [submitting, setSubmitting] = useState<boolean>(false);
+  const [formError, setFormError] = useState<string>('');
+  const [submittedLead, setSubmittedLead] = useState<Lead | null>(null);
 
-  const urlParams = typeof window !== 'undefined' ? new URLSearchParams(window.location.search) : null;
-  const utmSource = urlParams?.get('utm_source') || 'apex_public_web';
-  const utmCampaign = urlParams?.get('utm_campaign') || 'eligibility_30s';
-
-  const validateStep = (currentStep: 1 | 2 | 3): string | null => {
-    if (currentStep === 1) {
-      if (fullName.trim().length < 2) return 'Please enter your full name.';
-      if (whatsappNumber.replace(/\D/g, '').length < 8) {
-        return 'Please enter a valid WhatsApp number (e.g. +8801712345678).';
-      }
-    }
-    if (currentStep === 2) {
-      if (!lastGpa.trim()) return 'Please enter your last GPA or academic score (e.g. HSC GPA 4.5 or CGPA 3.5).';
-    }
-    if (currentStep === 3) {
-      const budget = Number(annualBudgetUsd);
-      if (!Number.isFinite(budget) || budget < 2000) {
-        return 'Please enter an annual tuition budget of at least $2,000 USD.';
-      }
-    }
-    return null;
-  };
-
-  const handleNext = () => {
-    const err = validateStep(step);
-    if (err) {
-      setErrorMsg(err);
-      return;
-    }
-    setErrorMsg(null);
-    setStep((prev) => (prev < 3 ? ((prev + 1) as 1 | 2 | 3) : prev));
-  };
-
-  const handleSubmit = async (e: React.FormEvent) => {
+  const handleFormSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    const err = validateStep(3);
-    if (err) {
-      setErrorMsg(err);
+    if (step !== 3) return;
+    if (!fullName.trim() || !whatsappNumber.trim()) {
+      setFormError('Please enter your Full Name and WhatsApp Number to unlock your eligibility report.');
       return;
     }
-    setErrorMsg(null);
+    setFormError('');
     setSubmitting(true);
+
     try {
       const res = await ingestLead({
+        tenantId: activeTenantId,
         fullName: fullName.trim(),
         whatsappNumber: whatsappNumber.trim(),
         targetCountry,
         degreeLevel,
-        lastGpa: lastGpa.trim(),
+        lastGpa,
         englishTestStatus,
-        annualBudgetUsd: Number(annualBudgetUsd),
+        annualBudgetUsd,
         targetIntake,
         source: 'Website Form',
-        utmSource,
-        utmCampaign,
+        utmSource: 'apex_web_hero',
+        utmCampaign: 'eligibility_30sec_2027',
       });
-      setSubmittedResult({ lead: res.lead, syncMessage: res.syncMessage });
+      setSubmittedLead(res.lead);
+      triggerWorkspaceRefresh();
       pushToast({
-        title: res.syncMessage,
-        description: `${res.lead.fullName} added to ${res.lead.stage} · AI Score ${res.lead.aiScore}/100`,
+        title: res.syncMessage || 'Lead synced to CounselPilot Kanban & Google Sheets in 1.2s.',
+        description: `${res.lead.fullName} • AI Score: ${res.lead.aiScore}/100 (${res.lead.temperature})`,
+        variant: 'success',
+        actionLabel: 'Open Kanban',
+        onAction: () => navigate(`/leads/${res.lead.id}`),
       });
-    } catch (submitErr) {
-      const msg = submitErr instanceof Error ? submitErr.message : 'Submission failed.';
-      setErrorMsg(msg);
-      pushToast({ title: 'Could not submit eligibility form', description: msg, variant: 'error' });
+    } catch (err) {
+      setFormError(err instanceof Error ? err.message : 'Unable to submit eligibility check.');
     } finally {
       setSubmitting(false);
     }
   };
 
-  const resetForm = () => {
-    setSubmittedResult(null);
-    setStep(1);
-    setFullName('');
-    setWhatsappNumber('');
-    setLastGpa('');
-    setErrorMsg(null);
-  };
+  const matchedUniversities = submittedLead
+    ? submittedLead.aiHandoffBrief.recommendedUniversityDetails ||
+      getRecommendedUniversityDetails(submittedLead.targetCountry, submittedLead.degreeLevel)
+    : [];
 
   return (
-    <div className="min-h-screen bg-slate-50 text-slate-900">
-      {/* Top Navigation Bar — 3-Zone Contract */}
-      <header className="sticky top-0 z-30 bg-white/95 backdrop-blur border-b border-slate-200">
-        <div className="max-w-6xl mx-auto px-6 py-4 flex items-center justify-between gap-8">
-          <Link
-            to="/"
-            className="font-display text-lg font-bold tracking-tight text-slate-900 whitespace-nowrap shrink-0"
-          >
-            Apex Global Education
-          </Link>
-
-          <nav aria-label="Primary navigation" className="hidden md:flex items-center gap-7 text-sm font-medium text-slate-600">
-            <a href="#eligibility" className="hover:text-slate-900 transition-colors whitespace-nowrap shrink-0">
-              Eligibility
-            </a>
-            <a href="#destinations" className="hover:text-slate-900 transition-colors whitespace-nowrap shrink-0">
-              Destinations
-            </a>
-            <a href="#advisory" className="hover:text-slate-900 transition-colors whitespace-nowrap shrink-0">
-              Advisory
-            </a>
-            <Link to="/dashboard" className="hover:text-slate-900 transition-colors whitespace-nowrap shrink-0">
-              Counselor CRM
-            </Link>
-          </nav>
-
-          <div className="flex items-center gap-3 shrink-0">
+    <WorkspaceShell>
+      <div className="relative flex-1 bg-gradient-to-b from-indigo-50/60 via-white to-slate-50 dark:from-slate-900 dark:via-slate-950 dark:to-slate-950">
+        {/* Agency Sub-Header Banner */}
+        <div className="bg-indigo-950 text-indigo-100 text-xs py-2 px-4">
+          <div className="max-w-7xl mx-auto flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-emerald-500/20 text-emerald-300 font-semibold">
+                <Sparkles className="w-3 h-3" /> {activeTenant.brandDisplayName}
+              </span>
+              <span>May &amp; September 2027 Admissions Open — Up to 25% Merit Scholarships</span>
+            </div>
             <Link
               to="/pipeline"
-              className="md:hidden text-xs font-medium text-slate-700 hover:text-slate-900 whitespace-nowrap shrink-0"
+              className="text-emerald-300 hover:text-emerald-200 font-semibold inline-flex items-center gap-1"
             >
-              CRM Pipeline
+              <span>Switch to Counselor CRM View</span>
+              <ArrowRight className="w-3.5 h-3.5" />
             </Link>
-            <a
-              href="#eligibility"
-              className="px-4 py-2 text-xs font-semibold text-white bg-sky-900 hover:bg-sky-800 rounded-lg transition-colors whitespace-nowrap shrink-0"
-            >
-              Check Eligibility
-            </a>
           </div>
         </div>
-      </header>
 
-      <main>
-        {/* Hero Split Section */}
-        <section id="eligibility" className="max-w-6xl mx-auto px-6 pt-10 pb-16 lg:pt-14 lg:pb-20">
-          <div className="grid grid-cols-1 lg:grid-cols-12 gap-10 items-stretch">
-            {/* Left Narrative & Hero Photo */}
-            <div className="lg:col-span-6 flex flex-col justify-between gap-8">
-              <div>
-                <p className="text-xs font-medium text-slate-600 mb-3">
-                  Dhaka · Chattogram · Sylhet — Powered by CounselPilot Admissions Engine
-                </p>
-                <h1
-                  className="font-display font-bold tracking-tight text-slate-900 leading-[1.12] max-w-xl"
-                  style={{ fontSize: 'clamp(2.15rem, 3.6vw, 3.25rem)', textWrap: 'balance' }}
-                >
-                  Verified university shortlists and visa guidance for South Asian students.
-                </h1>
-                <p className="mt-4 text-base text-slate-600 leading-relaxed max-w-xl">
-                  Compare tuition floors in USD, IELTS or MOI pathways, and scholarship eligibility across the UK,
-                  Malaysia, Australia, Canada, and the USA in under 30 seconds.
-                </p>
+        {/* HERO SECTION + 30-SECOND ELIGIBILITY ENGINE */}
+        <section className="max-w-7xl mx-auto px-4 sm:px-6 pt-10 pb-20 lg:pt-16 lg:pb-24">
+          <div className="grid lg:grid-cols-12 gap-10 lg:gap-12 items-start">
+            {/* Left Value Proposition */}
+            <div className="lg:col-span-6 space-y-6">
+              <div className="inline-flex items-center gap-2 px-3 py-1.5 rounded-full bg-indigo-100/80 dark:bg-indigo-950/80 text-indigo-700 dark:text-indigo-300 text-xs font-semibold border border-indigo-200 dark:border-indigo-800">
+                <Award className="w-3.5 h-3.5" />
+                <span>Trusted by 4,800+ Bangladeshi &amp; South Asian Students</span>
+              </div>
 
-                <div className="mt-6 space-y-2">
-                  <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-slate-600">
-                    <span>1,420+ Visa Approvals Since 2022</span>
-                    <span aria-hidden="true">·</span>
-                    <span>11 sec AI Pre-Assessment</span>
-                  </div>
-                  <div>
-                    <Link to="/dashboard" className="text-xs font-semibold text-sky-900 hover:underline">
-                      Open Counselor Workspace →
-                    </Link>
-                  </div>
+              <h1 className="text-3xl sm:text-4xl lg:text-5xl font-extrabold tracking-tight text-slate-900 dark:text-white leading-[1.15]">
+                Study in the{' '}
+                <span className="text-transparent bg-clip-text bg-gradient-to-r from-indigo-600 to-emerald-500">
+                  UK, Australia, Canada, USA or Malaysia
+                </span>{' '}
+                with Instant AI Matching.
+              </h1>
+
+              <p className="text-base sm:text-lg text-slate-600 dark:text-slate-300 leading-relaxed">
+                Check your university eligibility, scholarship tier, and visa document checklist in 30 seconds. Powered by{' '}
+                <strong className="text-slate-900 dark:text-white">CounselPilot AI</strong> for instant counselor handoff.
+              </p>
+
+              {/* Key Trust Metrics */}
+              <div className="grid grid-cols-3 gap-4 pt-2">
+                <div className="p-3.5 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 shadow-sm">
+                  <p className="text-xl sm:text-2xl font-extrabold text-indigo-600 dark:text-indigo-400">
+                    98.4%
+                  </p>
+                  <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                    Visa Approval Rate
+                  </p>
+                </div>
+                <div className="p-3.5 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 shadow-sm">
+                  <p className="text-xl sm:text-2xl font-extrabold text-emerald-600 dark:text-emerald-400">
+                    11 sec
+                  </p>
+                  <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                    AI Eligibility Response
+                  </p>
+                </div>
+                <div className="p-3.5 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 shadow-sm">
+                  <p className="text-xl sm:text-2xl font-extrabold text-amber-600 dark:text-amber-400">
+                    180+
+                  </p>
+                  <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                    Partner Universities
+                  </p>
                 </div>
               </div>
 
-              <div className="relative overflow-hidden rounded-xl border border-slate-200 bg-slate-200 aspect-[16/9]">
-                <img
-                  src="/src/assets/images/hero_campus_advisory_1796667010249.jpg"
-                  alt="International students walking through a university campus courtyard"
-                  referrerPolicy="no-referrer"
-                  className="w-full h-full object-cover"
-                />
-                <div className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-slate-950/80 via-slate-950/35 to-transparent p-4">
-                  <p className="text-xs font-medium text-white">
-                    Direct partner admissions desk for UKVI, EMGS Malaysia, Subclass 500, and Canadian SDS applications.
-                  </p>
+              {/* Destination Quick Pills */}
+              <div className="pt-2">
+                <p className="text-xs font-semibold uppercase tracking-wider text-slate-400 mb-2.5">
+                  Popular Destinations &amp; Annual Tuition Floors
+                </p>
+                <div className="flex flex-wrap gap-2">
+                  {(['UK', 'Malaysia', 'Australia', 'Canada', 'USA'] as TargetCountry[]).map((c) => (
+                    <button
+                      key={c}
+                      type="button"
+                      onClick={() => {
+                        setTargetCountry(c);
+                        setSubmittedLead(null);
+                      }}
+                      className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold border transition-all ${
+                        targetCountry === c
+                          ? 'bg-indigo-600 text-white border-indigo-600 shadow-sm'
+                          : 'bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-800 hover:border-indigo-400'
+                      }`}
+                    >
+                      <span>{COUNTRY_FLAGS[c]}</span>
+                      <span>{c}</span>
+                      <span className="opacity-75">
+                        (${(COUNTRY_BUDGET_FLOOR_USD[c] / 1000).toFixed(1)}k+)
+                      </span>
+                    </button>
+                  ))}
                 </div>
               </div>
             </div>
 
-            {/* Right Interactive 30-Second Eligibility Form */}
-            <div className="lg:col-span-6 flex">
-              <div className="w-full rounded-xl border border-slate-200 bg-white p-6 sm:p-8 shadow-sm flex flex-col justify-between">
-                {!submittedResult ? (
-                  <form onSubmit={handleSubmit} noValidate className="flex flex-col h-full justify-between gap-6">
-                    <div>
-                      <div className="flex items-center justify-between gap-4 pb-4 border-b border-slate-100">
+            {/* Right Interactive Multi-Step Eligibility Card */}
+            <div className="lg:col-span-6">
+              <div className="rounded-3xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-2xl shadow-indigo-500/10 overflow-hidden">
+                <div className="px-6 py-4 bg-gradient-to-r from-indigo-600 to-violet-600 text-white flex items-center justify-between">
+                  <div>
+                    <span className="text-[11px] uppercase tracking-wider font-semibold text-indigo-200">
+                      Instant AI Assessment
+                    </span>
+                    <h2 className="text-base sm:text-lg font-bold">
+                      Check Your Study Abroad Eligibility in 30 Seconds
+                    </h2>
+                  </div>
+                  <span className="px-2.5 py-1 rounded-full bg-white/15 text-xs font-semibold shrink-0">
+                    Step {submittedLead ? 3 : step} of 3
+                  </span>
+                </div>
+
+                {/* Progress Bar */}
+                <div className="w-full h-1.5 bg-slate-100 dark:bg-slate-800">
+                  <div
+                    className="h-full bg-emerald-500 transition-all duration-300"
+                    style={{ width: submittedLead ? '100%' : `${(step / 3) * 100}%` }}
+                  />
+                </div>
+
+                <div className="p-6">
+                  {submittedLead ? (
+                    /* Instant Eligibility & CRM Sync Confirmation Card */
+                    <div className="space-y-5">
+                      <div className="flex items-start justify-between gap-4 p-4 rounded-2xl bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800">
                         <div>
-                          <h2 className="font-display text-lg font-bold text-slate-900">
-                            Check Your Study Abroad Eligibility in 30 Seconds
-                          </h2>
-                          <p className="text-xs text-slate-500 mt-0.5">
-                            Step {step} of 3 · Instant scoring &amp; university matching
+                          <div className="flex items-center gap-2 text-emerald-700 dark:text-emerald-300 font-bold text-sm">
+                            <CheckCircle2 className="w-5 h-5 shrink-0" />
+                            <span>Eligibility Verified &amp; Synced to CounselPilot CRM!</span>
+                          </div>
+                          <p className="text-xs text-slate-600 dark:text-slate-300 mt-1">
+                            {submittedLead.aiHandoffBrief.academicFitSummary}
                           </p>
                         </div>
-                        <div className="flex items-center gap-1.5 shrink-0" aria-label={`Step ${step} of 3`}>
-                          {[1, 2, 3].map((n) => (
-                            <span
-                              key={n}
-                              className={`h-1.5 w-6 rounded-full transition-colors ${
-                                n <= step ? 'bg-sky-900' : 'bg-slate-200'
-                              }`}
-                            />
+                        <div className="text-center shrink-0 px-3 py-2 rounded-xl bg-white dark:bg-slate-900 border border-emerald-200 dark:border-emerald-800">
+                          <span className="text-lg font-extrabold text-emerald-600">
+                            {submittedLead.aiScore}
+                          </span>
+                          <span className="block text-[10px] font-semibold uppercase text-slate-400">
+                            AI Score
+                          </span>
+                        </div>
+                      </div>
+
+                      <div>
+                        <h3 className="text-xs font-bold uppercase tracking-wider text-slate-400 mb-2">
+                          Top 3 AI-Matched Partner Universities ({submittedLead.targetCountry})
+                        </h3>
+                        <div className="space-y-2">
+                          {matchedUniversities.map((u, idx) => (
+                            <div
+                              key={idx}
+                              className="p-3 rounded-xl border border-slate-200 dark:border-slate-800 flex items-center justify-between gap-2 text-xs"
+                            >
+                              <div>
+                                <p className="font-bold text-slate-900 dark:text-white">{u.name}</p>
+                                <p className="text-slate-500 dark:text-slate-400">{u.program}</p>
+                              </div>
+                              <div className="text-right shrink-0">
+                                <span className="font-bold text-indigo-600 dark:text-indigo-400">
+                                  ${u.tuitionUsd.toLocaleString()}/yr
+                                </span>
+                                <span className="block text-[11px] text-emerald-600 dark:text-emerald-400 font-medium">
+                                  {u.scholarship}
+                                </span>
+                              </div>
+                            </div>
                           ))}
                         </div>
                       </div>
 
-                      {errorMsg && (
-                        <div
-                          role="alert"
-                          className="mt-4 rounded-lg border border-red-200 bg-red-50 px-3.5 py-2.5 text-xs font-medium text-red-800"
+                      <div className="flex flex-wrap items-center gap-3 pt-2">
+                        <button
+                          type="button"
+                          onClick={() => navigate(`/leads/${submittedLead.id}`)}
+                          className="flex-1 py-3 px-4 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs sm:text-sm font-bold flex items-center justify-center gap-2 shadow-md"
                         >
-                          {errorMsg}
-                        </div>
-                      )}
-
+                          <Kanban className="w-4 h-4" />
+                          <span>Inspect Lead Card on Counselor Kanban</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setSubmittedLead(null);
+                            setStep(1);
+                          }}
+                          className="py-3 px-4 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-semibold hover:bg-slate-50 dark:hover:bg-slate-800"
+                        >
+                          Check Another
+                        </button>
+                      </div>
+                    </div>
+                  ) : (
+                    <form onSubmit={handleFormSubmit} className="space-y-5">
                       {step === 1 && (
-                        <div className="mt-5 space-y-4">
+                        <div className="space-y-4">
                           <div>
-                            <label htmlFor="elig-name" className="block text-xs font-semibold text-slate-700 mb-1.5">
-                              Full Name
-                            </label>
-                            <input
-                              id="elig-name"
-                              type="text"
-                              required
-                              value={fullName}
-                              onChange={(e) => setFullName(e.target.value)}
-                              placeholder="e.g. Ayesha Siddika"
-                              className="w-full rounded-lg border border-slate-300 px-3.5 py-2.5 text-sm text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-sky-800"
-                            />
-                          </div>
-
-                          <div>
-                            <label htmlFor="elig-whatsapp" className="block text-xs font-semibold text-slate-700 mb-1.5">
-                              WhatsApp Number
-                            </label>
-                            <input
-                              id="elig-whatsapp"
-                              type="tel"
-                              required
-                              value={whatsappNumber}
-                              onChange={(e) => setWhatsappNumber(e.target.value)}
-                              placeholder="e.g. +8801712345678"
-                              className="w-full rounded-lg border border-slate-300 px-3.5 py-2.5 text-sm text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-sky-800"
-                            />
-                          </div>
-
-                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                            <div>
-                              <label htmlFor="elig-country" className="block text-xs font-semibold text-slate-700 mb-1.5">
-                                Target Country
-                              </label>
-                              <select
-                                id="elig-country"
-                                value={targetCountry}
-                                onChange={(e) => setTargetCountry(e.target.value as TargetCountry)}
-                                className="w-full rounded-lg border border-slate-300 px-3.5 py-2.5 text-sm text-slate-900 bg-white focus:outline-none focus:ring-2 focus:ring-sky-800"
-                              >
-                                <option value="UK">UK</option>
-                                <option value="Malaysia">Malaysia</option>
-                                <option value="Australia">Australia</option>
-                                <option value="Canada">Canada</option>
-                                <option value="USA">USA</option>
-                              </select>
-                            </div>
-
-                            <div>
-                              <label htmlFor="elig-degree" className="block text-xs font-semibold text-slate-700 mb-1.5">
-                                Degree Level
-                              </label>
-                              <select
-                                id="elig-degree"
-                                value={degreeLevel}
-                                onChange={(e) => setDegreeLevel(e.target.value as DegreeLevel)}
-                                className="w-full rounded-lg border border-slate-300 px-3.5 py-2.5 text-sm text-slate-900 bg-white focus:outline-none focus:ring-2 focus:ring-sky-800"
-                              >
-                                <option value="Foundation">Foundation</option>
-                                <option value="Bachelors">Bachelors</option>
-                                <option value="Masters">Masters</option>
-                                <option value="PhD">PhD</option>
-                              </select>
+                            <span className="block text-xs font-bold uppercase tracking-wider text-slate-500 mb-2">
+                              1. Select Target Study Destination
+                            </span>
+                            <div className="grid grid-cols-3 sm:grid-cols-5 gap-2">
+                              {(['UK', 'Malaysia', 'Australia', 'Canada', 'USA'] as TargetCountry[]).map(
+                                (c) => (
+                                  <button
+                                    type="button"
+                                    key={c}
+                                    onClick={() => setTargetCountry(c)}
+                                    className={`p-2.5 rounded-xl border text-center transition-all ${
+                                      targetCountry === c
+                                        ? 'border-indigo-600 bg-indigo-50 dark:bg-indigo-950/60 text-indigo-700 dark:text-indigo-300 font-bold'
+                                        : 'border-slate-200 dark:border-slate-800 hover:border-slate-300'
+                                    }`}
+                                  >
+                                    <span className="text-lg block">{COUNTRY_FLAGS[c]}</span>
+                                    <span className="text-xs">{c}</span>
+                                  </button>
+                                ),
+                              )}
                             </div>
                           </div>
-                        </div>
-                      )}
-
-                      {step === 2 && (
-                        <div className="mt-5 space-y-4">
-                          <div>
-                            <label htmlFor="elig-gpa" className="block text-xs font-semibold text-slate-700 mb-1.5">
-                              Last GPA / Academic Result
-                            </label>
-                            <input
-                              id="elig-gpa"
-                              type="text"
-                              required
-                              value={lastGpa}
-                              onChange={(e) => setLastGpa(e.target.value)}
-                              placeholder="e.g. HSC GPA 4.50/5.0 or CGPA 3.55/4.0"
-                              className="w-full rounded-lg border border-slate-300 px-3.5 py-2.5 text-sm text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-sky-800"
-                            />
-                            <p className="text-[11px] text-slate-500 mt-1">
-                              Accepts Bangladeshi SSC/HSC (5.0 scale), University CGPA (4.0), O/A-Levels, or percentage.
-                            </p>
-                          </div>
 
                           <div>
-                            <label htmlFor="elig-english" className="block text-xs font-semibold text-slate-700 mb-1.5">
-                              English Test Status
-                            </label>
-                            <select
-                              id="elig-english"
-                              value={englishTestStatus}
-                              onChange={(e) => setEnglishTestStatus(e.target.value)}
-                              className="w-full rounded-lg border border-slate-300 px-3.5 py-2.5 text-sm text-slate-900 bg-white focus:outline-none focus:ring-2 focus:ring-sky-800"
-                            >
-                              <option value="IELTS 7.0">IELTS 7.0+</option>
-                              <option value="IELTS 6.5">IELTS 6.5</option>
-                              <option value="IELTS 6.0">IELTS 6.0</option>
-                              <option value="PTE 65">PTE 65+</option>
-                              <option value="Duolingo 120">Duolingo 120+</option>
-                              <option value="MOI Letter">MOI (Medium of Instruction) Letter</option>
-                              <option value="Booked IELTS">IELTS Test Booked</option>
-                              <option value="Planning IELTS">Planning IELTS / No Test Yet</option>
-                            </select>
-                          </div>
-                        </div>
-                      )}
-
-                      {step === 3 && (
-                        <div className="mt-5 space-y-4">
-                          <div>
-                            <label htmlFor="elig-budget" className="block text-xs font-semibold text-slate-700 mb-1.5">
-                              Annual Tuition Budget (USD)
-                            </label>
-                            <input
-                              id="elig-budget"
-                              type="number"
-                              min={1000}
-                              max={100000}
-                              step={500}
-                              required
-                              value={annualBudgetUsd}
-                              onChange={(e) => setAnnualBudgetUsd(e.target.value)}
-                              className="w-full rounded-lg border border-slate-300 px-3.5 py-2.5 text-sm font-mono tabular-nums text-slate-900 focus:outline-none focus:ring-2 focus:ring-sky-800"
-                            />
-                            <div className="mt-2 flex flex-wrap gap-2">
-                              {[6000, 10000, 15000, 20000, 25000].map((preset) => (
+                            <span className="block text-xs font-bold uppercase tracking-wider text-slate-500 mb-2">
+                              2. Desired Degree Level
+                            </span>
+                            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                              {DEGREE_OPTIONS.map((deg) => (
                                 <button
-                                  key={preset}
                                   type="button"
-                                  onClick={() => setAnnualBudgetUsd(String(preset))}
-                                  className={`px-2.5 py-1 text-xs rounded-md border font-mono tabular-nums transition-colors ${
-                                    Number(annualBudgetUsd) === preset
-                                      ? 'bg-sky-900 text-white border-sky-900'
-                                      : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100'
+                                  key={deg.value}
+                                  onClick={() => setDegreeLevel(deg.value)}
+                                  className={`py-2.5 px-3 rounded-xl border text-xs font-semibold transition-all ${
+                                    degreeLevel === deg.value
+                                      ? 'border-indigo-600 bg-indigo-600 text-white'
+                                      : 'border-slate-200 dark:border-slate-800 hover:border-indigo-400'
                                   }`}
                                 >
-                                  ${preset.toLocaleString()}
+                                  {deg.label}
                                 </button>
                               ))}
                             </div>
                           </div>
 
                           <div>
-                            <label htmlFor="elig-intake" className="block text-xs font-semibold text-slate-700 mb-1.5">
-                              Target Intake
-                            </label>
-                            <select
-                              id="elig-intake"
-                              value={targetIntake}
-                              onChange={(e) => setTargetIntake(e.target.value)}
-                              className="w-full rounded-lg border border-slate-300 px-3.5 py-2.5 text-sm text-slate-900 bg-white focus:outline-none focus:ring-2 focus:ring-sky-800"
-                            >
-                              <option value="Jan 2027">Jan 2027 (Immediate)</option>
-                              <option value="Feb 2027">Feb 2027</option>
-                              <option value="May 2027">May 2027</option>
-                              <option value="Sep 2027">Sep 2027</option>
-                              <option value="Sep 2028">Sep 2028</option>
-                            </select>
+                            <span className="block text-xs font-bold uppercase tracking-wider text-slate-500 mb-2">
+                              3. Target Intake
+                            </span>
+                            <div className="grid grid-cols-3 gap-2">
+                              {['Jan/Feb 2027', 'May 2027', 'Sep 2027'].map((intk) => (
+                                <button
+                                  type="button"
+                                  key={intk}
+                                  onClick={() => setTargetIntake(intk)}
+                                  className={`py-2.5 px-3 rounded-xl border text-xs font-semibold ${
+                                    targetIntake === intk
+                                      ? 'border-emerald-600 bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300'
+                                      : 'border-slate-200 dark:border-slate-800'
+                                  }`}
+                                >
+                                  {intk}
+                                </button>
+                              ))}
+                            </div>
                           </div>
 
-                          <input type="hidden" name="utm_source" value={utmSource} />
-                          <input type="hidden" name="utm_campaign" value={utmCampaign} />
-                        </div>
-                      )}
-                    </div>
-
-                    <div className="space-y-4">
-                      <div className="rounded-lg bg-slate-50 border border-slate-200/80 px-4 py-3 text-xs text-slate-600 space-y-1">
-                        <div className="font-semibold text-slate-800">Included in your 30-second assessment:</div>
-                        <div>1. Deterministic 0–100 eligibility score vs. country tuition floor</div>
-                        <div>2. Top 3 matched partner universities &amp; scholarship pathways</div>
-                        <div>3. Direct magic-link portal for instant visa document checks</div>
-                      </div>
-
-                      <div className="pt-4 border-t border-slate-100 flex items-center justify-between gap-3">
-                        {step > 1 ? (
                           <button
-                            key="step-back-btn"
-                            type="button"
-                            onClick={() => {
-                              setErrorMsg(null);
-                              setStep((prev) => (prev - 1) as 1 | 2 | 3);
-                            }}
-                            className="px-4 py-2.5 text-sm font-medium text-slate-700 hover:text-slate-900 border border-slate-200 rounded-lg transition-colors whitespace-nowrap"
-                          >
-                            Back
-                          </button>
-                        ) : (
-                          <span className="text-xs text-slate-500">Free evaluation · No application fee</span>
-                        )}
-
-                        {step < 3 ? (
-                          <button
-                            key="step-continue-btn"
+                            key="step-1-next-btn"
                             type="button"
                             onClick={(e) => {
                               e.preventDefault();
-                              handleNext();
+                              setStep(2);
                             }}
-                            className="inline-flex items-center gap-2 px-5 py-2.5 text-sm font-semibold text-white bg-sky-900 hover:bg-sky-800 rounded-lg transition-colors whitespace-nowrap"
+                            className="w-full py-3 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-sm font-bold flex items-center justify-center gap-2 shadow-md transition-all"
                           >
-                            <span>Continue</span>
-                            <ArrowRight className="w-4 h-4" />
+                            <span>Next: Academic &amp; Budget Fit</span>
+                            <ChevronRight className="w-4 h-4" />
                           </button>
-                        ) : (
-                          <button
-                            key="step-submit-btn"
-                            type="submit"
-                            disabled={submitting}
-                            className="inline-flex items-center gap-2 px-5 py-2.5 text-sm font-semibold text-white bg-sky-900 hover:bg-sky-800 disabled:opacity-60 rounded-lg transition-colors whitespace-nowrap"
-                          >
-                            <span>{submitting ? 'Evaluating Profile...' : 'Get Instant Eligibility Score'}</span>
-                            <ArrowRight className="w-4 h-4" />
-                          </button>
-                        )}
-                      </div>
-                    </div>
-                  </form>
-                ) : (
-                  <div className="flex flex-col justify-between h-full gap-5" data-testid="eligibility-result">
-                    <div>
-                      <div className="flex items-center gap-2 text-emerald-700 text-xs font-semibold">
-                        <CheckCircle2 className="w-4 h-4" />
-                        <span>{submittedResult.syncMessage}</span>
-                      </div>
-                      <h2 className="font-display text-xl font-bold text-slate-900 mt-2">
-                        {submittedResult.lead.fullName} — Eligibility Score{' '}
-                        <span className="font-mono tabular-nums text-sky-900">
-                          {submittedResult.lead.aiScore}/100
-                        </span>{' '}
-                        ({submittedResult.lead.temperature})
-                      </h2>
-                      <p className="text-xs text-slate-600 mt-1">
-                        {submittedResult.lead.scoreBreakdown.rationale}
-                      </p>
-
-                      <div className="mt-4 pt-4 border-t border-slate-200 space-y-2.5 text-sm text-slate-700">
-                        <p>
-                          <strong className="text-slate-900">Academic Fit:</strong>{' '}
-                          {submittedResult.lead.aiHandoffBrief.academicFitSummary}
-                        </p>
-                        <p>
-                          <strong className="text-slate-900">Budget Readiness:</strong>{' '}
-                          {submittedResult.lead.aiHandoffBrief.budgetReadinessSummary}
-                        </p>
-                        <div>
-                          <strong className="text-slate-900">Recommended Partner Universities:</strong>
-                          <ul className="mt-1.5 list-disc list-inside text-slate-700 space-y-0.5">
-                            {submittedResult.lead.aiHandoffBrief.recommendedUniversities.map((uni) => (
-                              <li key={uni}>{uni}</li>
-                            ))}
-                          </ul>
                         </div>
-                      </div>
-                    </div>
+                      )}
 
-                    <div className="pt-4 border-t border-slate-100 flex flex-wrap items-center justify-between gap-3">
-                      <div className="flex flex-wrap items-center gap-3">
-                        <Link
-                          to={`/portal/${submittedResult.lead.magicPortalToken}`}
-                          className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-sky-900 hover:bg-sky-800 rounded-lg transition-colors whitespace-nowrap"
-                        >
-                          <span>Upload Documents Now</span>
-                          <ExternalLink className="w-3.5 h-3.5" />
-                        </Link>
-                        <Link
-                          to={`/leads/${submittedResult.lead.id}`}
-                          className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-slate-800 bg-slate-100 hover:bg-slate-200 rounded-lg transition-colors whitespace-nowrap"
-                        >
-                          <span>View in Counselor Kanban</span>
-                        </Link>
-                      </div>
-                      <button
-                        type="button"
-                        onClick={resetForm}
-                        className="text-xs font-medium text-slate-600 hover:text-slate-900 underline"
-                      >
-                        Check another profile
-                      </button>
-                    </div>
-                  </div>
-                )}
+                      {step === 2 && (
+                        <div className="space-y-4">
+                          <div className="grid sm:grid-cols-2 gap-3">
+                            <div>
+                              <label
+                                htmlFor="eligibility-gpa"
+                                className="block text-xs font-bold text-slate-600 dark:text-slate-300 mb-1.5"
+                              >
+                                Last Academic GPA / CGPA
+                              </label>
+                              <select
+                                id="eligibility-gpa"
+                                value={lastGpa}
+                                onChange={(e) => setLastGpa(e.target.value)}
+                                className="w-full px-3 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs font-medium"
+                              >
+                                <option value="HSC GPA 4.85 / 5.00">HSC GPA 4.85 / 5.00</option>
+                                <option value="HSC GPA 4.35 / 5.00">HSC GPA 4.35 / 5.00</option>
+                                <option value="CGPA 3.65 / 4.00">Bachelor CGPA 3.65 / 4.00</option>
+                                <option value="CGPA 3.25 / 4.00">Bachelor CGPA 3.25 / 4.00</option>
+                                <option value="HSC GPA 3.60 / 5.00">HSC GPA 3.60 / 5.00</option>
+                              </select>
+                            </div>
+
+                            <div>
+                              <label
+                                htmlFor="eligibility-english"
+                                className="block text-xs font-bold text-slate-600 dark:text-slate-300 mb-1.5"
+                              >
+                                English Test Status
+                              </label>
+                              <select
+                                id="eligibility-english"
+                                value={englishTestStatus}
+                                onChange={(e) => setEnglishTestStatus(e.target.value)}
+                                className="w-full px-3 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs font-medium"
+                              >
+                                <option value="IELTS 7.0">IELTS 7.0+</option>
+                                <option value="IELTS 6.5">IELTS 6.5</option>
+                                <option value="IELTS 6.0">IELTS 6.0</option>
+                                <option value="PTE 62 / Duolingo 115">PTE 62 / Duolingo 115</option>
+                                <option value="MOI Certificate Available">MOI Letter Available</option>
+                                <option value="Yet to Take">Yet to Take IELTS</option>
+                              </select>
+                            </div>
+                          </div>
+
+                          <div>
+                            <div className="flex items-center justify-between mb-1.5">
+                              <label
+                                htmlFor="eligibility-budget"
+                                className="text-xs font-bold text-slate-600 dark:text-slate-300"
+                              >
+                                Annual Tuition Budget (USD)
+                              </label>
+                              <span className="text-sm font-extrabold text-indigo-600 dark:text-indigo-400">
+                                ${annualBudgetUsd.toLocaleString()} USD / yr
+                              </span>
+                            </div>
+                            <input
+                              id="eligibility-budget"
+                              type="range"
+                              min={4500}
+                              max={32000}
+                              step={500}
+                              value={annualBudgetUsd}
+                              onChange={(e) => setAnnualBudgetUsd(Number(e.target.value))}
+                              className="w-full accent-indigo-600 cursor-pointer"
+                            />
+                            <div className="flex justify-between text-[11px] text-slate-400 mt-1">
+                              <span>$4,500 (Malaysia)</span>
+                              <span>
+                                {targetCountry} Floor: ${COUNTRY_BUDGET_FLOOR_USD[targetCountry].toLocaleString()}
+                              </span>
+                              <span>$32,000+</span>
+                            </div>
+                          </div>
+
+                          <div className="flex gap-2.5 pt-1">
+                            <button
+                              key="step-2-back-btn"
+                              type="button"
+                              onClick={(e) => {
+                                e.preventDefault();
+                                setStep(1);
+                              }}
+                              className="px-4 py-3 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-semibold flex items-center gap-1"
+                            >
+                              <ChevronLeft className="w-4 h-4" />
+                              <span>Back</span>
+                            </button>
+                            <button
+                              key="step-2-next-btn"
+                              type="button"
+                              onClick={(e) => {
+                                e.preventDefault();
+                                setStep(3);
+                              }}
+                              className="flex-1 py-3 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-sm font-bold flex items-center justify-center gap-2 shadow-md"
+                            >
+                              <span>Final Step: Unlock University Matches</span>
+                              <ChevronRight className="w-4 h-4" />
+                            </button>
+                          </div>
+                        </div>
+                      )}
+
+                      {step === 3 && (
+                        <div className="space-y-4">
+                          <div>
+                            <label
+                              htmlFor="eligibility-name"
+                              className="block text-xs font-bold text-slate-600 dark:text-slate-300 mb-1.5"
+                            >
+                              Student Full Name
+                            </label>
+                            <input
+                              id="eligibility-name"
+                              type="text"
+                              placeholder="e.g., Tanvir Hasan Chowdhury"
+                              value={fullName}
+                              onChange={(e) => setFullName(e.target.value)}
+                              className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                            />
+                          </div>
+
+                          <div>
+                            <label
+                              htmlFor="eligibility-whatsapp"
+                              className="block text-xs font-bold text-slate-600 dark:text-slate-300 mb-1.5"
+                            >
+                              WhatsApp Number (For Instant PDF &amp; Counselor Link)
+                            </label>
+                            <input
+                              id="eligibility-whatsapp"
+                              type="tel"
+                              placeholder="e.g., +880 1711-XXXXXX"
+                              value={whatsappNumber}
+                              onChange={(e) => setWhatsappNumber(e.target.value)}
+                              className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                            />
+                          </div>
+
+                          {/* Hidden UTM Capture Indicator */}
+                          <div className="px-3 py-2 rounded-xl bg-slate-100 dark:bg-slate-800/80 text-[11px] text-slate-500 flex items-center justify-between">
+                            <span>Webhook Endpoint: POST /api/v1/leads/ingest</span>
+                            <span className="font-mono">utm_source=apex_web_hero</span>
+                          </div>
+
+                          {formError && <p className="text-xs text-rose-600 font-medium">{formError}</p>}
+
+                          <div className="flex gap-2.5">
+                            <button
+                              key="step-3-back-btn"
+                              type="button"
+                              onClick={(e) => {
+                                e.preventDefault();
+                                setStep(2);
+                              }}
+                              className="px-4 py-3 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-semibold flex items-center gap-1"
+                            >
+                              <ChevronLeft className="w-4 h-4" />
+                              <span>Back</span>
+                            </button>
+                            <button
+                              key="step-3-submit-btn"
+                              type="submit"
+                              disabled={submitting}
+                              className="flex-1 py-3 px-4 rounded-xl bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-700 hover:to-teal-700 text-white text-sm font-bold flex items-center justify-center gap-2 shadow-lg shadow-emerald-500/20 disabled:opacity-60"
+                            >
+                              <Sparkles className="w-4 h-4" />
+                              <span>{submitting ? 'Syncing Lead...' : 'Get Instant AI Eligibility & Sync'}</span>
+                            </button>
+                          </div>
+                        </div>
+                      )}
+                    </form>
+                  )}
+                </div>
               </div>
             </div>
           </div>
         </section>
 
-        {/* Partner Destinations Section */}
-        <section id="destinations" className="border-t border-slate-200 bg-white py-14">
-          <div className="max-w-6xl mx-auto px-6">
-            <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 mb-8">
-              <div>
-                <h2 className="font-display text-2xl font-bold text-slate-900 tracking-tight">
-                  Study Destinations &amp; Tuition Floors
-                </h2>
-                <p className="text-sm text-slate-600 mt-1">
-                  Transparent annual tuition benchmarks in USD and current embassy visa turnaround times.
-                </p>
-              </div>
-              <span className="text-xs font-mono tabular-nums text-slate-500">
-                2027 Intake Benchmarks
-              </span>
-            </div>
-
-            <div className="grid grid-cols-1 md:grid-cols-3 lg:grid-cols-5 gap-4">
-              {COUNTRIES.map((item) => (
-                <div
-                  key={item.country}
-                  className="rounded-lg border border-slate-200 bg-slate-50 p-4 flex flex-col justify-between gap-3"
-                >
-                  <div>
-                    <div className="flex items-center justify-between gap-2">
-                      <h3 className="font-display font-bold text-base text-slate-900">{item.country}</h3>
-                      <Globe2 className="w-4 h-4 text-slate-400 shrink-0" />
-                    </div>
-                    <p className="mt-2 text-sm font-mono font-semibold tabular-nums text-sky-900">
-                      From {item.tuitionFloor}
-                    </p>
-                    <p className="mt-1.5 text-xs text-slate-600 leading-relaxed">{item.popularPrograms}</p>
-                  </div>
-                  <div className="pt-3 border-t border-slate-200 text-xs text-slate-500 space-y-0.5">
-                    <div>Visa: {item.visaTimeline}</div>
-                    <div>Intakes: {item.topIntakes}</div>
-                  </div>
-                </div>
-              ))}
-            </div>
-          </div>
-        </section>
-
-        {/* Advisory Methodology & Proof of Impact */}
-        <section id="advisory" className="border-t border-slate-200 bg-slate-50 py-14">
-          <div className="max-w-6xl mx-auto px-6 grid grid-cols-1 lg:grid-cols-12 gap-10">
-            <div className="lg:col-span-7 space-y-6">
-              <div>
-                <h2 className="font-display text-2xl font-bold text-slate-900 tracking-tight">
-                  From First Inquiry to Visa Stamp Without Spreadsheet Chaos
-                </h2>
-                <p className="text-sm text-slate-600 mt-1">
-                  How Apex Global Education runs high-velocity admissions on CounselPilot.
-                </p>
-              </div>
-
-              <div className="divide-y divide-slate-200 border-y border-slate-200">
-                <div className="py-4">
-                  <h3 className="font-display text-base font-semibold text-slate-900">
-                    01. Deterministic Academic &amp; Financial Pre-Screening
-                  </h3>
-                  <p className="text-sm text-slate-600 mt-1 leading-relaxed">
-                    Every inquiry is scored 0–100 against country tuition floors, GPA equivalence, and English
-                    proficiency before reaching a counselor desk.
-                  </p>
-                </div>
-                <div className="py-4">
-                  <h3 className="font-display text-base font-semibold text-slate-900">
-                    02. Country-Specific Visa Document Verification
-                  </h3>
-                  <p className="text-sm text-slate-600 mt-1 leading-relaxed">
-                    Students receive a passwordless magic upload link tailored to UKVI 28-day bank rules, Australian
-                    Genuine Student statements, or Malaysian EMGS checklists.
-                  </p>
-                </div>
-                <div className="py-4">
-                  <h3 className="font-display text-base font-semibold text-slate-900">
-                    03. 15-Minute Counselor SLA &amp; WhatsApp Continuity
-                  </h3>
-                  <p className="text-sm text-slate-600 mt-1 leading-relaxed">
-                    AI handles instant qualification while senior counselors take over live WhatsApp threads with a full
-                    4-point academic and objection brief.
-                  </p>
-                </div>
-              </div>
-            </div>
-
-            <div className="lg:col-span-5 flex flex-col justify-between gap-6">
-              <div className="rounded-xl border border-slate-200 bg-white p-6 space-y-4">
-                <div className="flex items-center gap-2 text-xs font-semibold text-sky-900">
-                  <ShieldCheck className="w-4 h-4" />
-                  <span>Verified Consultancy Outcomes (2025–2026)</span>
-                </div>
-                <div className="grid grid-cols-2 gap-4 pt-2 border-t border-slate-100">
-                  <div>
-                    <div className="font-mono text-2xl font-bold tabular-nums text-slate-900">94.6%</div>
-                    <div className="text-xs text-slate-500 mt-0.5">Visa Grant Rate (UK &amp; MY)</div>
-                  </div>
-                  <div>
-                    <div className="font-mono text-2xl font-bold tabular-nums text-slate-900">11 sec</div>
-                    <div className="text-xs text-slate-500 mt-0.5">Avg AI First Response</div>
-                  </div>
-                </div>
-                <blockquote className="pt-4 border-t border-slate-100 text-sm text-slate-700 leading-relaxed">
-                  &ldquo;Moving from manual WhatsApp follow-ups to CounselPilot cut our counselor response lag from 4
-                  hours to 9 minutes and doubled our Jan intake CAS conversions.&rdquo;
-                </blockquote>
-                <div className="text-xs text-slate-500">
-                  Nadia Rahman · Senior Admissions Lead, Apex Global Education (Dhaka)
-                </div>
-              </div>
-
-              <div className="rounded-xl border border-slate-200 bg-slate-900 text-white p-6 flex items-center justify-between gap-4">
-                <div>
-                  <div className="text-sm font-semibold">Managing an Admissions Team?</div>
-                  <div className="text-xs text-slate-300 mt-0.5">
-                    Explore the live CounselPilot Executive Command Center &amp; 7-Stage Kanban.
-                  </div>
-                </div>
-                <Link
-                  to="/dashboard"
-                  className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold bg-white text-slate-900 hover:bg-slate-100 rounded-lg transition-colors whitespace-nowrap shrink-0"
-                >
-                  <GraduationCap className="w-4 h-4" />
-                  <span>Open CRM</span>
-                </Link>
-              </div>
-            </div>
-          </div>
-        </section>
-      </main>
-
-      {/* Quiet Footer */}
-      <footer className="border-t border-slate-200 bg-white py-8">
-        <div className="max-w-6xl mx-auto px-6 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 text-xs text-slate-500">
-          <div>
-            <span className="font-semibold text-slate-800">Apex Global Education</span>
-            <span className="mx-2">·</span>
-            <span>Banani Road 11, Dhaka &amp; GEC Circle, Chattogram</span>
-          </div>
-          <div className="flex items-center gap-5">
-            <Link to="/dashboard" className="hover:text-slate-900">
-              Command Center
-            </Link>
-            <Link to="/pipeline" className="hover:text-slate-900">
-              Kanban Pipeline
-            </Link>
-            <Link to="/settings" className="hover:text-slate-900">
-              Integrations
-            </Link>
-          </div>
-        </div>
-      </footer>
-
-      <ChatWidget />
-    </div>
+        <ChatWidget />
+      </div>
+    </WorkspaceShell>
   );
 }

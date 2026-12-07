@@ -45,7 +45,19 @@ async function handleJson<T>(res: Response): Promise<T> {
   return data as T;
 }
 
+function withTenant(path: string, tenantId?: string): string {
+  if (!tenantId) return path;
+  const sep = path.includes('?') ? '&' : '?';
+  return `${path}${sep}tenantId=${encodeURIComponent(tenantId)}`;
+}
+
+export async function fetchTenants(): Promise<{ tenants: Tenant[] }> {
+  const res = await fetch('/api/v1/tenants');
+  return handleJson(res);
+}
+
 export async function ingestLead(payload: {
+  tenantId?: string;
   fullName: string;
   whatsappNumber: string;
   email?: string;
@@ -59,6 +71,8 @@ export async function ingestLead(payload: {
   source?: LeadSource;
   utmSource?: string;
   utmCampaign?: string;
+  notes?: string;
+  initialMessage?: string;
 }): Promise<{ lead: Lead; isNew: boolean; sheetSyncLatencyMs: number; syncMessage: string }> {
   const res = await fetch('/api/v1/leads/ingest', {
     method: 'POST',
@@ -69,6 +83,7 @@ export async function ingestLead(payload: {
 }
 
 export async function sendAssistantChat(payload: {
+  tenantId?: string;
   message: string;
   history: Array<{ role: 'student' | 'assistant'; text: string }>;
   currentSlots: ExtractedChatSlots;
@@ -90,13 +105,23 @@ export async function sendAssistantChat(payload: {
   return handleJson(res);
 }
 
-export async function fetchDashboard(): Promise<{ tenant: Tenant; metrics: DashboardMetrics }> {
-  const res = await fetch('/api/v1/dashboard');
+export async function fetchDashboard(tenantId?: string): Promise<{
+  tenant: Tenant;
+  tenants: Tenant[];
+  metrics: DashboardMetrics;
+  syncLogs: SheetSyncLogEntry[];
+}> {
+  const res = await fetch(withTenant('/api/v1/dashboard', tenantId));
   return handleJson(res);
 }
 
-export async function fetchLeads(): Promise<{ tenant: Tenant; leads: Lead[]; counselors: User[] }> {
-  const res = await fetch('/api/v1/leads');
+export async function fetchLeads(tenantId?: string): Promise<{
+  tenant: Tenant;
+  tenants: Tenant[];
+  leads: Lead[];
+  counselors: User[];
+}> {
+  const res = await fetch(withTenant('/api/v1/leads', tenantId));
   return handleJson(res);
 }
 
@@ -155,6 +180,17 @@ export async function postLeadMessage(
   return handleJson(res);
 }
 
+export async function verifyLeadDocument(
+  leadId: string,
+  docId: string,
+): Promise<{ document: StudentDocument; lead: Lead; detail: LeadDetailResponse }> {
+  const res = await fetch(
+    `/api/v1/leads/${encodeURIComponent(leadId)}/documents/${encodeURIComponent(docId)}/verify`,
+    { method: 'POST' },
+  );
+  return handleJson(res);
+}
+
 export async function fetchPortal(token: string): Promise<{
   lead: Lead;
   documents: StudentDocument[];
@@ -181,36 +217,41 @@ export async function uploadPortalDocument(
   return handleJson(res);
 }
 
-export async function fetchSettings(): Promise<{
+export async function fetchSettings(tenantId?: string): Promise<{
+  tenant: Tenant;
   settings: IntegrationSettings;
   syncLogs: SheetSyncLogEntry[];
   sheetRows: SheetRowMirror[];
 }> {
-  const res = await fetch('/api/v1/settings');
+  const res = await fetch(withTenant('/api/v1/settings', tenantId));
   return handleJson(res);
 }
 
-export async function updateSettings(patch: Record<string, unknown>): Promise<{ settings: IntegrationSettings }> {
-  const res = await fetch('/api/v1/settings', {
+export async function updateSettings(
+  patch: Record<string, unknown>,
+  tenantId?: string,
+): Promise<{ tenant: Tenant; settings: IntegrationSettings }> {
+  const res = await fetch(withTenant('/api/v1/settings', tenantId), {
     method: 'PATCH',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(patch),
+    body: JSON.stringify({ ...patch, tenantId }),
   });
   return handleJson(res);
 }
 
 export async function syncSheetsNow(
   editedRows?: Array<{ leadId: string; stage?: LeadStage; notes?: string }>,
+  tenantId?: string,
 ): Promise<{
   log: SheetSyncLogEntry;
   sheetRows: SheetRowMirror[];
   updatedLeads: number;
   syncLogs: SheetSyncLogEntry[];
 }> {
-  const res = await fetch('/api/v1/integrations/sheets/sync', {
+  const res = await fetch(withTenant('/api/v1/integrations/sheets/sync', tenantId), {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ editedRows }),
+    body: JSON.stringify({ editedRows, tenantId }),
   });
   return handleJson(res);
 }

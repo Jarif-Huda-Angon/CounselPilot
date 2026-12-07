@@ -20,18 +20,39 @@ import type {
 } from '../shared/types.ts';
 
 export const DEFAULT_TENANT_ID = 'tenant_apex_bd';
+export const SECOND_TENANT_ID = 'ten_bridge_ctg';
+
+export function createSeedTenants(): Tenant[] {
+  return [
+    {
+      id: DEFAULT_TENANT_ID,
+      name: 'Apex Global Education (Dhaka HQ)',
+      brandDisplayName: 'Apex Global Education',
+      tagline: 'Counsel your students. We handle the rest.',
+      city: 'Banani, Dhaka',
+      primaryCountry: 'Bangladesh',
+      slaMinutes: 15,
+      googleSheetId: '1BxiMVs0XRA5nFMdKvBdBZjgmUUqptlbs74OgvE2upms',
+      liveSheetSync: true,
+      whatsappPhoneId: '109482716450912',
+    },
+    {
+      id: SECOND_TENANT_ID,
+      name: 'Scholars Bridge International (Chattogram)',
+      brandDisplayName: 'Scholars Bridge Intl',
+      tagline: 'Counsel your students. We handle the rest.',
+      city: 'GEC Circle, Chattogram',
+      primaryCountry: 'Bangladesh',
+      slaMinutes: 15,
+      googleSheetId: '19xKLo982PqR7mNBvCdXZyhmPPqstlbs99ZgvE1kLmN',
+      liveSheetSync: true,
+      whatsappPhoneId: '109482716499831',
+    },
+  ];
+}
 
 export function createSeedTenant(): Tenant {
-  return {
-    id: DEFAULT_TENANT_ID,
-    name: 'Apex Global Education (Dhaka & Chattogram)',
-    brandDisplayName: 'Apex Global Education',
-    tagline: 'Counsel your students. We handle the rest.',
-    primaryCountry: 'Bangladesh',
-    slaMinutes: 15,
-    googleSheetId: '1BxiMVs0XRA5nFMdKvBdBZjgmUUqptlbs74OgvE2upms',
-    liveSheetSync: true,
-  };
+  return createSeedTenants()[0];
 }
 
 export function createSeedUsers(): User[] {
@@ -66,31 +87,64 @@ export function createSeedUsers(): User[] {
       specialtyCountries: ['USA', 'UK', 'Canada'],
       isActive: true,
     },
+    {
+      id: 'usr_rafiq',
+      tenantId: SECOND_TENANT_ID,
+      fullName: 'Rafiqul Islam',
+      email: 'rafiq@scholarsbridge.edu.bd',
+      role: 'senior_counselor',
+      avatarUrl: '/src/assets/images/counselor_tariq_1796667009948.jpg',
+      specialtyCountries: ['UK', 'Australia', 'Malaysia'],
+      isActive: true,
+    },
   ];
 }
 
-export function createSeedSettings(appUrl: string): IntegrationSettings {
+export function createSeedSettingsMap(appUrl: string): Record<string, IntegrationSettings> {
   const cleanOrigin = appUrl && appUrl !== 'MY_APP_URL' ? appUrl.replace(/\/$/, '') : 'https://counselpilot.app';
   return {
-    tenantId: DEFAULT_TENANT_ID,
-    whatsappPhoneNumberId: '384920194857210',
-    whatsappBusinessAccountId: '991048273645120',
-    whatsappAccessTokenMasked: 'EAAGm0PX4ZCpsBA••••••••••••9K2xZ',
-    whatsappHasToken: true,
-    whatsappWebhookUrl: `${cleanOrigin}/api/v1/leads/ingest`,
-    whatsappVerifyToken: 'apex_bd_verify_2027',
-    googleSheetId: '1BxiMVs0XRA5nFMdKvBdBZjgmUUqptlbs74OgvE2upms',
-    googleSheetTabName: 'Apex_Admissions_2027',
-    liveSheetSync: true,
-    slaResponseMinutes: 15,
-    slaAutoEscalate: true,
-    autoAssignRoundRobin: true,
-    updatedAt: new Date().toISOString(),
+    [DEFAULT_TENANT_ID]: {
+      tenantId: DEFAULT_TENANT_ID,
+      whatsappPhoneNumberId: '109482716450912',
+      whatsappBusinessAccountId: '991048273645120',
+      whatsappAccessTokenMasked: 'EAAGm0PX4ZCpsBA••••••••••••9K2xZ',
+      whatsappHasToken: true,
+      whatsappWebhookUrl: `${cleanOrigin}/api/v1/leads/ingest`,
+      whatsappVerifyToken: 'apex_bd_verify_2027',
+      googleSheetId: '1BxiMVs0XRA5nFMdKvBdBZjgmUUqptlbs74OgvE2upms',
+      googleSheetTabName: 'Apex_Admissions_2027',
+      liveSheetSync: true,
+      slaResponseMinutes: 15,
+      slaAutoEscalate: true,
+      autoAssignRoundRobin: true,
+      updatedAt: new Date().toISOString(),
+    },
+    [SECOND_TENANT_ID]: {
+      tenantId: SECOND_TENANT_ID,
+      whatsappPhoneNumberId: '109482716499831',
+      whatsappBusinessAccountId: '991048273645999',
+      whatsappAccessTokenMasked: 'EAAGm0PX4ZCpsBA••••••••••••7M8pQ',
+      whatsappHasToken: true,
+      whatsappWebhookUrl: `${cleanOrigin}/api/v1/leads/ingest`,
+      whatsappVerifyToken: 'bridge_ctg_verify_2027',
+      googleSheetId: '19xKLo982PqR7mNBvCdXZyhmPPqstlbs99ZgvE1kLmN',
+      googleSheetTabName: 'Bridge_Chattogram_2027',
+      liveSheetSync: true,
+      slaResponseMinutes: 15,
+      slaAutoEscalate: true,
+      autoAssignRoundRobin: true,
+      updatedAt: new Date().toISOString(),
+    },
   };
+}
+
+export function createSeedSettings(appUrl: string): IntegrationSettings {
+  return createSeedSettingsMap(appUrl)[DEFAULT_TENANT_ID];
 }
 
 interface RawSeedLead {
   id: string;
+  tenantId?: string;
   fullName: string;
   whatsappNumber: string;
   email: string;
@@ -789,30 +843,146 @@ const RAW_LEADS: RawSeedLead[] = [
       TRANSCRIPT: { status: 'AI Verified', fileName: 'ssc_transcript.pdf', notes: 'GPA 4.75 verified - Passed' },
     },
   },
+  {
+    id: 'lead_19',
+    tenantId: SECOND_TENANT_ID,
+    fullName: 'Abrar Faiyaz Chowdhury',
+    whatsappNumber: '+8801817990122',
+    email: 'abrar.faiyaz@gmail.com',
+    city: 'Nasirabad, Chattogram',
+    targetCountry: 'UK',
+    degreeLevel: 'Masters',
+    lastGpa: 'CGPA 3.61/4.0 (CUET)',
+    englishTestStatus: 'IELTS 6.5',
+    annualBudgetUsd: 17000,
+    targetIntake: 'May 2027',
+    stage: 'Docs Pending',
+    source: 'Website Form',
+    utmSource: 'bridge_ctg_web',
+    utmCampaign: 'ctg_uk_expo',
+    assignedCounselorId: 'usr_rafiq',
+    aiTakeover: true,
+    slaOffsetMinutes: 0,
+    contacted: true,
+    magicPortalToken: 'tk_abrar_ctg_uk27',
+    notes: 'CUET Mechanical Engineering grad targeting UK MSc Engineering Management.',
+    messages: [
+      {
+        senderType: 'Student',
+        senderName: 'Abrar Faiyaz Chowdhury',
+        body: 'Hi! I completed BSc Mechanical at CUET (CGPA 3.61) with IELTS 6.5 and $17,000 USD budget for UK May 2027.',
+        minsAgo: 95,
+      },
+      {
+        senderType: 'Counselor',
+        senderName: 'Rafiqul Islam',
+        body: 'Hi Abrar, Rafiqul here from Scholars Bridge Chattogram. Upload your passport and CUET transcript to finalize your Hertfordshire application.',
+        minsAgo: 65,
+      },
+    ],
+    docStates: {
+      PASSPORT: { status: 'AI Verified', fileName: 'abrar_passport.pdf', notes: 'Valid until 2032 - Passed' },
+      TRANSCRIPT: { status: 'AI Verified', fileName: 'cuet_transcript.pdf', notes: 'CGPA 3.61 verified - Passed' },
+      ENGLISH: { status: 'AI Verified', fileName: 'ielts_65_abrar.pdf', notes: 'IELTS 6.5 verified - Passed' },
+    },
+  },
+  {
+    id: 'lead_20',
+    tenantId: SECOND_TENANT_ID,
+    fullName: 'Nafisa Anjum Nishat',
+    whatsappNumber: '+8801814552090',
+    email: 'nafisa.nishat@gmail.com',
+    city: 'GEC Circle, Chattogram',
+    targetCountry: 'Australia',
+    degreeLevel: 'Bachelors',
+    lastGpa: 'HSC GPA 4.80/5.0',
+    englishTestStatus: 'IELTS 6.5',
+    annualBudgetUsd: 21500,
+    targetIntake: 'May 2027',
+    stage: 'New Inquiry',
+    source: 'WhatsApp',
+    utmSource: 'wa_ctg_branch',
+    utmCampaign: 'ctg_aus_2027',
+    assignedCounselorId: 'usr_rafiq',
+    aiTakeover: false,
+    slaOffsetMinutes: 10,
+    contacted: false,
+    magicPortalToken: 'tk_nafisa_ctg_au27',
+    notes: 'Chattogram Cantonment Public College alumna targeting Macquarie Business.',
+    messages: [
+      {
+        senderType: 'Student',
+        senderName: 'Nafisa Anjum Nishat',
+        body: 'Assalamualaikum, HSC GPA 4.80, IELTS 6.5. Looking for Australia Bachelors May 2027 intake.',
+        minsAgo: 5,
+      },
+    ],
+  },
+  {
+    id: 'lead_21',
+    tenantId: SECOND_TENANT_ID,
+    fullName: 'Saifuddin Mahmud',
+    whatsappNumber: '+8801718903344',
+    email: 'saifuddin.m@gmail.com',
+    city: 'Agrabad, Chattogram',
+    targetCountry: 'Malaysia',
+    degreeLevel: 'Masters',
+    lastGpa: 'CGPA 3.35/4.0 (IIUC)',
+    englishTestStatus: 'MOI Letter',
+    annualBudgetUsd: 7200,
+    targetIntake: 'May 2027',
+    stage: 'Offer Applied',
+    source: 'Meta Ad',
+    utmSource: 'meta_ctg_ad',
+    utmCampaign: 'ctg_malaysia_mba',
+    assignedCounselorId: 'usr_rafiq',
+    aiTakeover: true,
+    slaOffsetMinutes: 0,
+    contacted: true,
+    magicPortalToken: 'tk_saif_ctg_my27',
+    notes: 'Applied to APU MBA; MOI letter approved by IIUC.',
+    messages: [
+      {
+        senderType: 'Counselor',
+        senderName: 'Rafiqul Islam',
+        body: 'Your APU MBA offer application is under review; EMGS checklist unlocked.',
+        minsAgo: 210,
+      },
+    ],
+    docStates: {
+      PASSPORT: { status: 'AI Verified', fileName: 'saifuddin_pp.pdf', notes: 'Valid until 2031 - Passed' },
+      TRANSCRIPT: { status: 'AI Verified', fileName: 'iiuc_transcript.pdf', notes: 'CGPA 3.35 verified - Passed' },
+    },
+  },
 ];
 
 export function createSeedData(appUrl: string): {
+  tenants: Tenant[];
   tenant: Tenant;
   users: User[];
   leads: Lead[];
   messages: Message[];
   documents: StudentDocument[];
   syncLogs: SheetSyncLogEntry[];
+  settingsMap: Record<string, IntegrationSettings>;
   settings: IntegrationSettings;
 } {
   const now = Date.now();
-  const tenant = createSeedTenant();
+  const tenants = createSeedTenants();
+  const tenant = tenants[0];
   const users = createSeedUsers();
-  const settings = createSeedSettings(appUrl);
+  const settingsMap = createSeedSettingsMap(appUrl);
+  const settings = settingsMap[DEFAULT_TENANT_ID];
 
   const leads: Lead[] = [];
   const messages: Message[] = [];
   const documents: StudentDocument[] = [];
 
   RAW_LEADS.forEach((raw, index) => {
-    const createdIso = new Date(now - (18 - index) * 3600_000).toISOString();
+    const tId = raw.tenantId ?? DEFAULT_TENANT_ID;
+    const createdIso = new Date(now - (21 - index) * 3600_000).toISOString();
     const slaDeadlineIso = new Date(now + raw.slaOffsetMinutes * 60_000).toISOString();
-    const checklist = generateDocChecklist(DEFAULT_TENANT_ID, raw.id, raw.targetCountry, raw.degreeLevel, createdIso);
+    const checklist = generateDocChecklist(tId, raw.id, raw.targetCountry, raw.degreeLevel, createdIso);
 
     if (raw.docStates) {
       checklist.forEach((doc) => {
@@ -842,7 +1012,7 @@ export function createSeedData(appUrl: string): {
 
     const lead: Lead = {
       id: raw.id,
-      tenantId: DEFAULT_TENANT_ID,
+      tenantId: tId,
       fullName: raw.fullName,
       whatsappNumber: raw.whatsappNumber,
       email: raw.email,
@@ -887,7 +1057,7 @@ export function createSeedData(appUrl: string): {
     raw.messages.forEach((m, mIdx) => {
       messages.push({
         id: `${raw.id}_msg_${mIdx + 1}`,
-        tenantId: DEFAULT_TENANT_ID,
+        tenantId: tId,
         leadId: raw.id,
         senderType: m.senderType,
         senderName: m.senderName,
@@ -903,11 +1073,11 @@ export function createSeedData(appUrl: string): {
       id: 'sync_seed_1',
       tenantId: DEFAULT_TENANT_ID,
       direction: 'bidirectional',
-      rowsPushed: leads.length,
+      rowsPushed: 18,
       rowsPulled: 2,
       latencyMs: 1140,
       status: 'success',
-      summary: `Synced ${leads.length} lead rows to ${settings.googleSheetTabName} and pulled 2 counselor note updates.`,
+      summary: `Synced 18 lead rows to ${settings.googleSheetTabName} and pulled 2 counselor note updates.`,
       createdAt: new Date(now - 900_000).toISOString(),
     },
     {
@@ -921,7 +1091,18 @@ export function createSeedData(appUrl: string): {
       summary: 'Pushed Tanvir Ahmed Chowdhury (Score 95 · Hot) from WhatsApp Cloud API webhook.',
       createdAt: new Date(now - 300_000).toISOString(),
     },
+    {
+      id: 'sync_seed_ctg_1',
+      tenantId: SECOND_TENANT_ID,
+      direction: 'bidirectional',
+      rowsPushed: 3,
+      rowsPulled: 1,
+      latencyMs: 890,
+      status: 'success',
+      summary: 'Synced 3 Chattogram branch leads to Bridge_Chattogram_2027.',
+      createdAt: new Date(now - 600_000).toISOString(),
+    },
   ];
 
-  return { tenant, users, leads, messages, documents, syncLogs, settings };
+  return { tenants, tenant, users, leads, messages, documents, syncLogs, settingsMap, settings };
 }
