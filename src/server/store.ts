@@ -74,7 +74,9 @@ class CounselPilotStore {
   private roundRobinIdx = 0;
 
   constructor() {
-    const appUrl = process.env.APP_URL || 'http://localhost:3000';
+    const appUrl =
+      process.env.APP_URL ||
+      (process.env.VERCEL_URL ? `https://${process.env.VERCEL_URL}` : 'http://localhost:3000');
     const seed = createSeedData(appUrl);
     this.tenant = seed.tenant;
     this.users = seed.users;
@@ -773,4 +775,7 @@ class CounselPilotStore {
   }
 }
 
-export const store = new CounselPilotStore();
+const globalForStore = globalThis as unknown as { __counselPilotStore?: CounselPilotStore };
+
+export const store =
+  globalForStore.__counselPilotStore ?? (globalForStore.__counselPilotStore = new CounselPilotStore());
