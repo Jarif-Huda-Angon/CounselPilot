@@ -13,12 +13,27 @@ interface ChatMessageItem {
   slots?: Record<string, string | number>;
 }
 
-export function ChatWidget() {
+interface ChatWidgetProps {
+  open?: boolean;
+  onOpenChange?: (open: boolean) => void;
+  launcherLabel?: string;
+}
+
+export function ChatWidget({
+  open,
+  onOpenChange,
+  launcherLabel = 'Test White-Label AI Chat',
+}: ChatWidgetProps = {}) {
   const { activeTenantId, activeTenant, triggerWorkspaceRefresh } = useTenant();
   const { pushToast } = useToast();
   const navigate = useNavigate();
 
-  const [chatOpen, setChatOpen] = useState(false);
+  const [internalOpen, setInternalOpen] = useState(false);
+  const chatOpen = open !== undefined ? open : internalOpen;
+  const setChatOpen = (next: boolean) => {
+    setInternalOpen(next);
+    onOpenChange?.(next);
+  };
   const [chatInput, setChatInput] = useState('');
   const [chatLoading, setChatLoading] = useState(false);
   const [chatLeadId, setChatLeadId] = useState<string | undefined>(undefined);
@@ -235,10 +250,11 @@ export function ChatWidget() {
         <button
           type="button"
           onClick={() => setChatOpen(true)}
+          aria-label="Open AI Admissions Assistant"
           className="ml-auto flex items-center gap-2.5 px-4 py-3 rounded-full bg-gradient-to-r from-indigo-600 to-emerald-600 text-white font-bold text-xs shadow-xl hover:scale-105 transition-transform"
         >
           <Bot className="w-4 h-4" />
-          <span>AI Admissions Assistant</span>
+          <span>{launcherLabel}</span>
         </button>
       )}
     </div>
