@@ -1,0 +1,6 @@
+{
+  "name": "CounselPilot",
+  "description": "AI-Powered Education Consultancy & Admissions CRM — Counsel your students. We handle the rest.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
